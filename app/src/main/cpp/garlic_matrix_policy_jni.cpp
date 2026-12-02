@@ -45,8 +45,21 @@ struct MatrixAgent {
     std::mutex lock;
 };
 
+std::mutex g_error_mutex;
+std::string g_last_error;
+
+void clearLastError() {
+    std::lock_guard<std::mutex> guard(g_error_mutex);
+    g_last_error.clear();
+}
+
 void logError(const char* message) {
-    __android_log_print(ANDROID_LOG_ERROR, MATRIX_AGENT_TAG, "%s", message ? message : "unknown error");
+    const std::string detail = message ? message : "unknown error";
+    {
+        std::lock_guard<std::mutex> guard(g_error_mutex);
+        g_last_error = detail;
+    }
+    __android_log_print(ANDROID_LOG_ERROR, MATRIX_AGENT_TAG, "%s", detail.c_str());
 }
 
 std::string jstringToString(JNIEnv* env, jstring value) {
@@ -281,6 +294,7 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeCreate(JNIEnv* env, jobject,
                                                        jobject javaAssetManager,
                                                        jstring modelDirectory) {
+    clearLastError();
     AAssetManager* assets = AAssetManager_fromJava(env, javaAssetManager);
     const std::string directory = jstringToString(env, modelDirectory);
     if (!assets || directory.empty() || !ensureDirectory(directory)) {
@@ -396,6 +410,12 @@ Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeCreate(JNIEnv* env, jobject,
                         "Garlic Qwen3.5 engine initialized: %u layers, %u context, %u vocabulary.",
                         agent->engine.n_layers, agent->engine.max_seq, agent->engine.vocab);
     return reinterpret_cast<jlong>(agent);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeGetLastError(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> guard(g_error_mutex);
+    return env->NewStringUTF(g_last_error.c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL

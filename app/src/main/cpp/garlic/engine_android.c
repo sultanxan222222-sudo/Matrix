@@ -25,6 +25,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <limits.h>
 #include <errno.h>
 #include <string.h>
 #include "garlic_opencl_runtime.h"
@@ -146,6 +147,31 @@ static uint64_t gpu_alloc(Engine* e, uint64_t size) {
 
 int eng_margin_mb = 64;
 
+/* Android's _SC_AVPHYS_PAGES reports free pages, not reclaimable memory.
+ * On phones this can be far lower than the memory the kernel can safely make
+ * available. Prefer MemAvailable from /proc/meminfo and fall back to sysconf. */
+static uint64_t android_available_memory_bytes(void) {
+    FILE* info = fopen("/proc/meminfo", "r");
+    if (info) {
+        char line[256];
+        unsigned long long available_kb = 0;
+        int found = 0;
+        while (fgets(line, sizeof(line), info)) {
+            if (sscanf(line, "MemAvailable: %llu kB", &available_kb) == 1) {
+                found = 1;
+                break;
+            }
+        }
+        fclose(info);
+        if (found && available_kb > 0 && available_kb <= (ULLONG_MAX / 1024ull))
+            return (uint64_t)available_kb * 1024ull;
+    }
+    const long pages = sysconf(_SC_AVPHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (pages <= 0 || page_size <= 0) return 0;
+    return (uint64_t)pages * (uint64_t)page_size;
+}
+
 static int reserve_garlic(Engine* e) {
     uint64_t full_layers = 0;
     for (uint32_t i = 0; i < e->n_layers; ++i) full_layers += (e->full_mask >> i) & 1u;
@@ -162,13 +188,11 @@ static int reserve_garlic(Engine* e) {
     uint64_t required = e->weights_size + kv_bytes + delta_bytes + rope_bytes + scratch_bytes;
     required = (required + ((32ull << 20) - 1)) & ~((32ull << 20) - 1);
 
-    const long pages = sysconf(_SC_AVPHYS_PAGES);
-    const long page_size = sysconf(_SC_PAGESIZE);
-    if (pages <= 0 || page_size <= 0) {
+    const uint64_t available = android_available_memory_bytes();
+    if (available == 0) {
         fail(e, "Android could not determine available system memory.");
         return -1;
     }
-    const uint64_t available = (uint64_t)pages * (uint64_t)page_size;
     // The CPU pool and the Vulkan/OpenCL mirror coexist. Keep a generous reserve for Android,
     // the VPN tunnel and the graphics driver rather than forcing the phone into memory pressure.
     const uint64_t reserve = 192ull << 20;
