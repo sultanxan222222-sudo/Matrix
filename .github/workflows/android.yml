@@ -4,7 +4,7 @@ concurrency:
   cancel-in-progress: false
 on:
   push:
-    branches: [main, 'feature/vaynax-hybrid-free-node-pool', 'feature/openvpn3-embedded-engine', 'ui/matrix-globe-glass-traffic', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe']
+    branches: [main, 'feature/vaynax-hybrid-free-node-pool', 'feature/openvpn3-embedded-engine', 'ui/matrix-globe-glass-traffic', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe', 'fix/matrix-ai-device-diagnostics']
   pull_request:
     branches: [main, 'feature/openvpn3-embedded-engine', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe']
   workflow_dispatch:
