@@ -155,15 +155,16 @@ static uint64_t android_available_memory_bytes(void) {
     if (info) {
         char line[256];
         unsigned long long available_kb = 0;
+        int found = 0;
         while (fgets(line, sizeof(line), info)) {
             if (sscanf(line, "MemAvailable: %llu kB", &available_kb) == 1) {
-                fclose(info);
-                if (available_kb > 0 && available_kb <= (ULLONG_MAX / 1024ull))
-                    return (uint64_t)available_kb * 1024ull;
+                found = 1;
                 break;
             }
         }
         fclose(info);
+        if (found && available_kb > 0 && available_kb <= (ULLONG_MAX / 1024ull))
+            return (uint64_t)available_kb * 1024ull;
     }
     const long pages = sysconf(_SC_AVPHYS_PAGES);
     const long page_size = sysconf(_SC_PAGESIZE);
