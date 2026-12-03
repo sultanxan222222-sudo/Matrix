@@ -199,16 +199,19 @@ class GarlicProfileSelector(context: Context) : Closeable {
     }
 
     private fun rankByMeasuredHistory(candidates: List<SavedVpnProfile>): SavedVpnProfile? {
-        return candidates.sortedWith(
-            compareByDescending<SavedVpnProfile> { NodeHealthStore.score(app, it.id) }
-                .thenByDescending { NodeHealthStore.snapshot(app, it.id).lastSuccessAt }
-                .thenByDescending { NodeHealthStore.snapshot(app, it.id).sampleCount }
-                .thenBy {
-                    NodeHealthStore.snapshot(app, it.id).averageLatencyMs
-                        .takeIf { latency -> latency > 0L } ?: Long.MAX_VALUE
-                }
-                .thenByDescending { it.createdAt }
-        ).firstOrNull()
+        val evidence = candidates.map { profile ->
+            val sample = NodeHealthStore.snapshot(app, profile.id)
+            GarlicCandidateEvidence(
+                profileId = profile.id,
+                healthScore = NodeHealthStore.score(app, profile.id),
+                lastSuccessAt = sample.lastSuccessAt,
+                sampleCount = sample.sampleCount,
+                averageLatencyMs = sample.averageLatencyMs,
+                createdAt = profile.createdAt
+            )
+        }
+        val firstId = GarlicCandidateRanker.rank(evidence).firstOrNull() ?: return null
+        return candidates.firstOrNull { it.id == firstId }
     }
 
     override fun close() {
