@@ -703,7 +703,12 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (error == null && result?.ready == true) {
-                    garlicStatus.text = "MATRIX AI • GARLIC ONLINE • готов к анализу • " + result.deviceAbi
+                    val agentState = if (garlicProfileSelector.isActive(garlicRunToken)) {
+                        "автопилот активен"
+                    } else {
+                        "готов к запуску"
+                    }
+                    garlicStatus.text = "MATRIX AI • GARLIC ONLINE • $agentState • " + result.deviceAbi
                 } else {
                     // Preserve the actual native/runtime failure instead of hiding every
                     // device incompatibility behind the same generic "unavailable" label.
