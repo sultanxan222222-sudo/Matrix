@@ -23,6 +23,8 @@ class GarlicProfileSelector(context: Context) : Closeable {
     @Volatile private var policy: GarlicMatrixPolicy? = null
     @Volatile var isReady: Boolean = false
         private set
+    @Volatile var lastDecisionSummary: String = "AI ожидает сетевое событие."
+        private set
 
     fun restoreAutopilot(): Long {
         val enabled = preferences.getBoolean("autopilot_enabled", false)
@@ -35,6 +37,7 @@ class GarlicProfileSelector(context: Context) : Closeable {
             .putBoolean("autopilot_enabled", true)
             .putBoolean("emergency_stop", false)
             .apply()
+        lastDecisionSummary = "Автопилот включён; анализ при выборе профиля и проблемах канала."
         return latch.enable()
     }
 
@@ -45,6 +48,7 @@ class GarlicProfileSelector(context: Context) : Closeable {
             .putBoolean("autopilot_enabled", false)
             .putBoolean("emergency_stop", true)
             .apply()
+        lastDecisionSummary = "Автопилот остановлен пользователем."
         return latch.emergencyStop()
     }
 
@@ -55,7 +59,12 @@ class GarlicProfileSelector(context: Context) : Closeable {
         isReady = false
         previous?.close()
         return next.initialize().thenApply { result ->
-            if (policy === next) isReady = result.ready
+            if (policy === next) {
+                isReady = result.ready
+                lastDecisionSummary = if (result.ready) {
+                    "Garlic готов; ожидает выбор профиля или событие качества VPN."
+                } else "Garlic не прошёл инициализацию."
+            }
             result
         }
     }
@@ -69,6 +78,7 @@ class GarlicProfileSelector(context: Context) : Closeable {
     ): CompletableFuture<SavedVpnProfile?> {
         val currentPolicy = policy
         if (!isReady || currentPolicy == null || !isActive(token)) {
+            lastDecisionSummary = "Модель или автопилот не готовы; автоматический выбор не выполнялся."
             return CompletableFuture.completedFuture(null)
         }
 
@@ -76,7 +86,10 @@ class GarlicProfileSelector(context: Context) : Closeable {
             .filter { it.id !in excludedProfileIds && it.id != currentProfileId }
             .distinctBy { it.id }
             .take(12)
-        if (candidates.isEmpty()) return CompletableFuture.completedFuture(null)
+        if (candidates.isEmpty()) {
+            lastDecisionSummary = "Нет разрешённых резервных профилей для анализа."
+            return CompletableFuture.completedFuture(null)
+        }
 
         val allowedIds = candidates.map { it.id }.toSet()
         val now = System.currentTimeMillis()
@@ -116,6 +129,8 @@ class GarlicProfileSelector(context: Context) : Closeable {
         val observation = JSONObject()
             .put("policy_scope", if (tunnelActive) "vpn_failover" else "vpn_candidate_selection")
             .put("automatic_connection_authorized", true)
+            .put("failover_required", tunnelActive)
+            .put("current_tunnel_health", if (tunnelActive) "UNREACHABLE" else "DISCONNECTED")
             .put(
                 "selection_objective",
                 "Choose only among MATRIX-authorized saved profiles. Prefer recent successful HTTPS checks, fewer failures and lower measured average HTTPS duration. Never infer unmeasured performance."
@@ -133,31 +148,70 @@ class GarlicProfileSelector(context: Context) : Closeable {
             .put("failed_profile_ids", JSONArray().apply { excludedProfileIds.forEach { put(it) } })
             .toString()
 
-        return currentPolicy.assess(observation).thenApply { raw ->
-            if (!isActive(token)) return@thenApply null
-            try {
-                val advice = GarlicPolicyOutputGate.validateForTunnelState(
-                    raw = raw,
-                    allowedCandidateIds = allowedIds,
-                    tunnelActive = tunnelActive,
-                    currentProfileId = currentProfileId
-                )
-                require(advice.confidence >= 0.60) {
-                    "Garlic confidence is below the MATRIX connection threshold."
+        // The model is the primary decision-maker. If its output is malformed or inference
+        // fails, MATRIX still makes progress using measured local history; the VPN host then
+        // performs a real connection + HTTPS verification before accepting any failover.
+        return currentPolicy.assess(observation).handle { raw, inferenceError ->
+            if (!isActive(token)) return@handle null
+            val modelAttempt: Result<SavedVpnProfile?> = if (inferenceError == null) {
+                runCatching {
+                    val advice = GarlicPolicyOutputGate.validateForTunnelState(
+                        raw = raw,
+                        allowedCandidateIds = allowedIds,
+                        tunnelActive = tunnelActive,
+                        currentProfileId = currentProfileId
+                    )
+                    require(advice.confidence >= 0.60) {
+                        "Garlic confidence below 0.60."
+                    }
+                    val expectedAction = if (tunnelActive) {
+                        GarlicPolicyOutputGate.Action.PROPOSE_FAILOVER
+                    } else {
+                        GarlicPolicyOutputGate.Action.CONNECT_PROFILE
+                    }
+                    require(advice.action == expectedAction) {
+                        "Garlic returned ${advice.action}; expected $expectedAction."
+                    }
+                    candidates.firstOrNull { it.id == advice.profileId }
                 }
-                val expectedAction = if (tunnelActive) {
-                    GarlicPolicyOutputGate.Action.PROPOSE_FAILOVER
+            } else {
+                Result.failure(inferenceError)
+            }
+            val modelChoice = modelAttempt.getOrNull()
+
+            if (modelChoice != null) {
+                lastDecisionSummary = "Garlic AI выбрал ${modelChoice.name} по сетевым показателям."
+                modelChoice
+            } else {
+                val detail = generateSequence(modelAttempt.exceptionOrNull()) { it.cause }
+                    .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+                    .lastOrNull()
+                    ?: "модель вернула пустое решение"
+                val fallback = rankByMeasuredHistory(candidates)
+                lastDecisionSummary = if (fallback != null) {
+                    "Резервный выбор MATRIX по истории проверок: ${fallback.name}. Причина: ${detail.take(120)}."
                 } else {
-                    GarlicPolicyOutputGate.Action.CONNECT_PROFILE
+                    "Garlic не дал безопасного решения: ${detail.take(150)}."
                 }
-                require(advice.action == expectedAction) {
-                    "Garlic returned an action that does not match the tunnel state."
-                }
-                candidates.firstOrNull { it.id == advice.profileId }
-            } catch (_: Exception) {
-                null
+                fallback
             }
         }
+    }
+
+    private fun rankByMeasuredHistory(candidates: List<SavedVpnProfile>): SavedVpnProfile? {
+        val evidence = candidates.map { profile ->
+            val sample = NodeHealthStore.snapshot(app, profile.id)
+            GarlicCandidateEvidence(
+                profileId = profile.id,
+                healthScore = NodeHealthStore.score(app, profile.id),
+                lastSuccessAt = sample.lastSuccessAt,
+                sampleCount = sample.sampleCount,
+                averageLatencyMs = sample.averageLatencyMs,
+                createdAt = profile.createdAt
+            )
+        }
+        val firstId = GarlicCandidateRanker.rank(evidence).firstOrNull() ?: return null
+        return candidates.firstOrNull { it.id == firstId }
     }
 
     override fun close() {

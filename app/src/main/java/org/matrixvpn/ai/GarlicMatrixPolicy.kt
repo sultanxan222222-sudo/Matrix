@@ -43,8 +43,12 @@ class GarlicMatrixPolicy(
         System.loadLibrary("OpenCL")
         System.loadLibrary("matrix_garlic")
         val handle = nativeCreate(appContext.assets, modelDirectory.absolutePath)
-        check(handle != 0L) {
-            "Garlic could not initialize. Check that the model pack, model.idx, tokenizer and Vulkan runtime are installed."
+        if (handle == 0L) {
+            val nativeReason = runCatching { nativeGetLastError() }.getOrNull()?.takeIf(String::isNotBlank)
+            throw IllegalStateException(
+                nativeReason
+                    ?: "Garlic could not initialize. Check the model pack and Vulkan/OpenCL runtime."
+            )
         }
         nativeHandle = handle
         InitializationResult(
@@ -109,6 +113,7 @@ class GarlicMatrixPolicy(
     }
 
     private external fun nativeCreate(assetManager: android.content.res.AssetManager, modelDirectory: String): Long
+    private external fun nativeGetLastError(): String
     private external fun nativeEvaluate(handle: Long, observationJson: String): String
     private external fun nativeClose(handle: Long)
 

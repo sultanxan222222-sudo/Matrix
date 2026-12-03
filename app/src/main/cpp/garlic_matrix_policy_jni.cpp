@@ -45,8 +45,21 @@ struct MatrixAgent {
     std::mutex lock;
 };
 
+std::mutex g_error_mutex;
+std::string g_last_error;
+
+void clearLastError() {
+    std::lock_guard<std::mutex> guard(g_error_mutex);
+    g_last_error.clear();
+}
+
 void logError(const char* message) {
-    __android_log_print(ANDROID_LOG_ERROR, MATRIX_AGENT_TAG, "%s", message ? message : "unknown error");
+    const std::string detail = message ? message : "unknown error";
+    {
+        std::lock_guard<std::mutex> guard(g_error_mutex);
+        g_last_error = detail;
+    }
+    __android_log_print(ANDROID_LOG_ERROR, MATRIX_AGENT_TAG, "%s", detail.c_str());
 }
 
 std::string jstringToString(JNIEnv* env, jstring value) {
@@ -187,9 +200,11 @@ std::string evaluateLocked(MatrixAgent* agent, const std::string& observation) {
         "You are not a chat assistant. Analyse the JSON network observation and return exactly one "
         "JSON object with fields action, profile_id, confidence, reason_code. "
         "action must be CONNECT_PROFILE, KEEP_CURRENT, PROBE_PROFILE, or PROPOSE_FAILOVER. "
-        "When tunnel_active is false and candidates exist, choose CONNECT_PROFILE with one candidate ID. "
-        "When the active tunnel is healthy, choose KEEP_CURRENT with profile_id null unless measured candidate data shows a clear, meaningful improvement. "
-        "When the active tunnel is unhealthy, choose PROPOSE_FAILOVER with one candidate ID. "
+        "Use policy_scope and failover_required as the controlling task. "
+        "For vpn_candidate_selection with tunnel_active false, choose CONNECT_PROFILE with exactly one candidate ID. "
+        "For vpn_failover with failover_required true, the host has already confirmed repeated connectivity failure; choose PROPOSE_FAILOVER with exactly one alternative candidate ID. "
+        "In vpn_failover scope do not choose KEEP_CURRENT: the current route has already failed the host's recovery threshold. "
+        "Choose KEEP_CURRENT only when policy_scope explicitly requests a health review and failover_required is false. "
         "Use candidate_descriptors only as descriptive hints about provider and profile format; no endpoint or secret data is provided. They do not grant authorization. "
         "candidate_profile_ids is the complete authorization list. "
         "Use candidate_health records as historical evidence: prefer recent successful HTTPS checks, higher success counts, fewer failures, "
@@ -281,6 +296,7 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeCreate(JNIEnv* env, jobject,
                                                        jobject javaAssetManager,
                                                        jstring modelDirectory) {
+    clearLastError();
     AAssetManager* assets = AAssetManager_fromJava(env, javaAssetManager);
     const std::string directory = jstringToString(env, modelDirectory);
     if (!assets || directory.empty() || !ensureDirectory(directory)) {
@@ -396,6 +412,12 @@ Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeCreate(JNIEnv* env, jobject,
                         "Garlic Qwen3.5 engine initialized: %u layers, %u context, %u vocabulary.",
                         agent->engine.n_layers, agent->engine.max_seq, agent->engine.vocab);
     return reinterpret_cast<jlong>(agent);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeGetLastError(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> guard(g_error_mutex);
+    return env->NewStringUTF(g_last_error.c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL

@@ -318,6 +318,9 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(180, 225, 195))
             gravity = Gravity.CENTER
             setPadding(8, 8, 8, 8)
+            setOnClickListener {
+                showError("MATRIX AI • диагностика", text?.toString() ?: "Статус AI пока недоступен.")
+            }
         }
         val installGarlicButton = Button(this).apply {
             text = "MATRIX AI • УСТАНОВИТЬ МОДЕЛЬ"
@@ -678,16 +681,16 @@ class MainActivity : Activity() {
 
     private fun restoreGarlicAutopilotState() {
         garlicRunToken = garlicProfileSelector.restoreAutopilot()
-        garlicStatus.text = if (garlicRunToken != 0L) "MATRIX AI • автопилот разрешён"
+        garlicStatus.text = if (garlicRunToken != 0L) "MATRIX AI • автопилот включён • готов к анализу"
             else "MATRIX AI • ожидание команды"
     }
 
     private fun beginGarlicAutopilotSession() {
         garlicRunToken = garlicProfileSelector.beginAutopilot()
         garlicStatus.text = if (garlicProfileSelector.isReady) {
-            "MATRIX AI • Garlic анализирует профили…"
+            "MATRIX AI • агент активен • анализирует пул профилей…"
         } else {
-            "MATRIX AI • модель не установлена; ручной режим доступен"
+            "MATRIX AI • модель недоступна; ручной режим сохранён"
         }
     }
 
@@ -699,10 +702,22 @@ class MainActivity : Activity() {
         garlicProfileSelector.initialize(directory).whenComplete { result, error ->
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                garlicStatus.text = if (error == null && result?.ready == true) {
-                    "MATRIX AI • GARLIC ONLINE • " + result.deviceAbi
+                if (error == null && result?.ready == true) {
+                    val agentState = if (garlicProfileSelector.isActive(garlicRunToken)) {
+                        "автопилот активен"
+                    } else {
+                        "готов к запуску"
+                    }
+                    garlicStatus.text = "MATRIX AI • GARLIC ONLINE • $agentState • " + result.deviceAbi
                 } else {
-                    "MATRIX AI • Garlic недоступен на этом устройстве"
+                    // Preserve the actual native/runtime failure instead of hiding every
+                    // device incompatibility behind the same generic "unavailable" label.
+                    val detail = generateSequence(error) { it.cause }
+                        .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+                        .lastOrNull()
+                        ?: error?.javaClass?.simpleName
+                        ?: "Неизвестная ошибка запуска Garlic."
+                    garlicStatus.text = "MATRIX AI • OFFLINE • " + detail.take(180)
                 }
             }
         }
@@ -786,7 +801,7 @@ class MainActivity : Activity() {
                     garlicStatus.text = "MATRIX AI • решение не прошло проверку; ручной выбор сохранён"
                     showSavedModeProfiles(profiles, mode)
                 } else {
-                    garlicStatus.text = "MATRIX AI • выбран " + chosen.provider + " / " + chosen.format
+                    garlicStatus.text = "MATRIX AI • " + garlicProfileSelector.lastDecisionSummary
                     activateAiSelectedProfile(chosen, mode)
                 }
             }
@@ -2027,7 +2042,7 @@ class MainActivity : Activity() {
                         listOf(recommendation.id) + preferredProfileIds.filterNot { it == recommendation.id }
                     } else preferredProfileIds
                     garlicStatus.text = if (error == null && recommendation != null) {
-                        "MATRIX AI • резерв выбран: " + recommendation.provider + " / " + recommendation.format
+                        "MATRIX AI • " + garlicProfileSelector.lastDecisionSummary
                     } else {
                         "MATRIX AI • резерв по измеренной истории узлов"
                     }
