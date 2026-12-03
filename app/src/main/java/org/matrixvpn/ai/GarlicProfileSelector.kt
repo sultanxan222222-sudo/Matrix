@@ -153,7 +153,7 @@ class GarlicProfileSelector(context: Context) : Closeable {
         // performs a real connection + HTTPS verification before accepting any failover.
         return currentPolicy.assess(observation).handle { raw, inferenceError ->
             if (!isActive(token)) return@handle null
-            val modelChoice = if (inferenceError == null) {
+            val modelAttempt: Result<SavedVpnProfile?> = if (inferenceError == null) {
                 runCatching {
                     val advice = GarlicPolicyOutputGate.validateForTunnelState(
                         raw = raw,
@@ -173,18 +173,20 @@ class GarlicProfileSelector(context: Context) : Closeable {
                         "Garlic returned ${advice.action}; expected $expectedAction."
                     }
                     candidates.firstOrNull { it.id == advice.profileId }
-                }.getOrNull()
-            } else null
+                }
+            } else {
+                Result.failure(inferenceError)
+            }
+            val modelChoice = modelAttempt.getOrNull()
 
             if (modelChoice != null) {
                 lastDecisionSummary = "Garlic AI выбрал ${modelChoice.name} по сетевым показателям."
                 modelChoice
             } else {
-                val detail = generateSequence(inferenceError) { it.cause }
+                val detail = generateSequence(modelAttempt.exceptionOrNull()) { it.cause }
                     .mapNotNull { it.message?.takeIf(String::isNotBlank) }
                     .lastOrNull()
-                    ?: if (inferenceError != null) inferenceError.javaClass.simpleName
-                    else "модель вернула недопустимый ответ"
+                    ?: "модель вернула пустое решение"
                 val fallback = rankByMeasuredHistory(candidates)
                 lastDecisionSummary = if (fallback != null) {
                     "Резервный выбор MATRIX по истории проверок: ${fallback.name}. Причина: ${detail.take(120)}."
