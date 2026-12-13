@@ -1122,11 +1122,15 @@ class MainActivity : Activity() {
             val errors = mutableListOf<String>()
             try {
                 // Request recently checked WARP endpoints first; use hostname mode if Lab is unavailable.
-                for (endpointMode in listOf("lab", "hostname")) {
+                for (endpointMode in listOf("lab", "hostname", "hostname-legacy")) {
                     var connection: java.net.HttpURLConnection? = null
                     try {
                         val url = java.net.URL(
-                            "https://awgconfig.com/api/warp?mode=awg2&count=3&dns=cloudflare&mobile=1&cps5=1&cps=auto&cpsCompat=all&endpointMode=$endpointMode"
+                            if (endpointMode == "hostname-legacy") {
+                                "https://awgconfig.com/api/warp?mode=legacy&count=3&dns=cloudflare&endpointMode=hostname"
+                            } else {
+                                "https://awgconfig.com/api/warp?mode=awg2&count=3&dns=cloudflare&mobile=1&cps5=1&cps=auto&cpsCompat=all&endpointMode=$endpointMode"
+                            }
                         )
                         connection = (url.openConnection() as java.net.HttpURLConnection).apply {
                             requestMethod = "GET"
@@ -1142,26 +1146,28 @@ class MainActivity : Activity() {
                         require(response.length <= 4_000_000) { "Ответ генератора слишком большой." }
                         if (code !in 200..299) {
                             errors.add("$endpointMode: HTTP $code")
-                            if (endpointMode == "lab" && code >= 500) continue
-                            throw IllegalStateException("Генератор WARP ответил HTTP $code.")
+                            // The Lab and the hostname/legacy modes share a backend; a
+                            // transient 4xx/5xx must not prevent trying the next compatible mode.
+                            continue
                         }
                         val json = org.json.JSONObject(response)
                         if (!json.optBoolean("success", true)) {
-                            errors.add(json.optString("error").ifBlank { "Генератор отклонил запрос." })
-                            if (endpointMode == "lab") continue
-                            throw IllegalStateException(errors.last())
+                            errors.add("$endpointMode: " + json.optString("error").ifBlank { "генератор отклонил запрос" })
+                            continue
                         }
+                        // CPS5/mobile are optional generator extras, not prerequisites
+                        // for a valid WARP profile. Accept a verified basic profile if
+                        // the service no longer applies those optional parameters.
                         val appliedExtras = json.optJSONObject("appliedExtras")
-                            ?: throw IllegalStateException("Генератор не подтвердил применённые параметры профиля.")
-                        require(appliedExtras.optBoolean("mobile", false)) {
-                            "Генератор не применил мобильные параметры MATRIX."
-                        }
-                        require(appliedExtras.optBoolean("cps5", false)) {
-                            "Генератор не подтвердил дополнительные CPS-пакеты I2–I5."
+                        val cps5Applied = appliedExtras?.optBoolean("cps5", false) == true
+                        val mobileApplied = appliedExtras?.optBoolean("mobile", false) == true
+                        if (!mobileApplied || !cps5Applied) {
+                            errors.add("$endpointMode: выдан совместимый профиль без подтверждения всех дополнительных CPS5/mobile-параметров")
                         }
                         val cpsStability = json.optString("cpsStability", "stable")
-                        require(cpsStability.equals("stable", true)) {
-                            "Генератор выбрал экспериментальный CPS-режим: $cpsStability."
+                        if (!cpsStability.equals("stable", true)) {
+                            errors.add("$endpointMode: экспериментальный CPS-режим $cpsStability пропущен")
+                            continue
                         }
 
                         val configs = json.optJSONArray("configs")
@@ -1192,8 +1198,13 @@ class MainActivity : Activity() {
                                 Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
                                 val number = savedProfiles.size + 1
                                 val endpoint = inspected.endpointHints.firstOrNull()?.take(42)
-                                val name = if (endpoint.isNullOrBlank()) "WARP AWG2 Mobile CPS5 • $number"
-                                    else "WARP AWG2 • $number • $endpoint"
+                                val generationLabel = when {
+                                    endpointMode == "hostname-legacy" -> "WARP Legacy"
+                                    cps5Applied && mobileApplied -> "WARP AWG2 Mobile CPS5"
+                                    else -> "WARP AWG2 Basic"
+                                }
+                                val name = if (endpoint.isNullOrBlank()) "$generationLabel • $number"
+                                    else "$generationLabel • $number • $endpoint"
                                 savedProfiles.add(SecureProfileVault.save(this, name, "WARP", text))
                             } catch (e: Exception) {
                                 errors.add("Профиль ${savedProfiles.size + 1}: ${e.message ?: "ошибка проверки"}")
