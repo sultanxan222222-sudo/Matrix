@@ -41,6 +41,7 @@ dependencies {
     // Embeddable AmneziaWG tunnel library; supports AWG configuration extensions
     // while retaining the WireGuard Android backend/config API used by MATRIX.
     implementation("com.zaneschepke:amneziawg-android:2.3.7")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
