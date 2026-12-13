@@ -1839,7 +1839,7 @@ class MainActivity : Activity() {
                     return@Thread
                 }
                 var probeStartedAt = SystemClock.elapsedRealtime()
-                var probe = TunnelConnectivityProbe.check()
+                var probe = TunnelConnectivityProbe.checkAfterStartup()
                 var latency = (SystemClock.elapsedRealtime() - probeStartedAt).coerceAtLeast(1L)
                 if (startingProfileId != null) NodeHealthStore.record(this, startingProfileId, probe.reachable, latency)
                 if (!garlicProfileSelector.isActive(token)) {
@@ -1870,7 +1870,7 @@ class MainActivity : Activity() {
                             wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
                             wireGuardBackend.setState(matrixTunnel, State.UP, backupConfig)
                             probeStartedAt = SystemClock.elapsedRealtime()
-                            probe = TunnelConnectivityProbe.check()
+                            probe = TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 3)
                             latency = (SystemClock.elapsedRealtime() - probeStartedAt).coerceAtLeast(1L)
                             NodeHealthStore.record(this, backup.id, probe.reachable, latency)
                             if (!garlicProfileSelector.isActive(token)) {
