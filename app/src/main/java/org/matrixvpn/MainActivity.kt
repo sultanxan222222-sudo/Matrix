@@ -57,6 +57,7 @@ import java.lang.ref.WeakReference
 
 private const val QUALITY_INTERVAL_MS = 30_000L
 private const val QUALITY_FIRST_PROBE_DELAY_MS = 4_000L
+private const val DOWNLOAD_PROBE_INTERVAL_MS = 10 * 60_000L
 private const val MAX_CROSS_ENGINE_CANDIDATES = 12
 private const val MAX_VPN_GATE_AUTO_CANDIDATES = 6
 
@@ -126,6 +127,7 @@ class MainActivity : Activity() {
     private var mainScreenShown = false
     private val qualityTracker = TunnelQualityTracker(failoverFailureThreshold = 3)
     @Volatile private var qualityProbeInProgress = false
+    @Volatile private var lastDownloadProbeAt = 0L
     @Volatile private var autoRecoveryInProgress = false
     @Volatile private var manualDisconnectInProgress = false
     @Volatile private var wireGuardStartupInProgress = false
@@ -2040,9 +2042,15 @@ class MainActivity : Activity() {
             val started = SystemClock.elapsedRealtime()
             val result = TunnelConnectivityProbe.check()
             val latency = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
-            // Measure actual inbound bytes separately; a failed speed test must not
-            // be treated as a failed tunnel handshake.
-            val download = if (result.reachable) DownloadSpeedProbe.measure() else null
+            // Reachability is checked every 30 seconds, but the 512 KiB throughput
+            // sample is throttled to once per 10 minutes to avoid wasting mobile data.
+            val now = SystemClock.elapsedRealtime()
+            val shouldMeasureDownload = result.reachable &&
+                now - lastDownloadProbeAt >= DOWNLOAD_PROBE_INTERVAL_MS
+            val download = if (shouldMeasureDownload) {
+                lastDownloadProbeAt = now
+                DownloadSpeedProbe.measure()
+            } else null
             if (checkedProfileId != null) {
                 NodeHealthStore.record(this, checkedProfileId, result.reachable, latency, download?.kilobitsPerSecond)
             }
@@ -2056,8 +2064,10 @@ class MainActivity : Activity() {
                     TunnelQuality.UNREACHABLE -> "НЕТ ДОСТУПА"
                     TunnelQuality.UNKNOWN -> "ПРОВЕРКА"
                 }
+                val measuredSpeed = download?.kilobitsPerSecond
+                    ?: checkedProfileId?.let { NodeHealthStore.snapshot(this, it).averageDownloadKbps.takeIf { speed -> speed > 0L } }
                 networkStatus.text = "VPN • $label • ${if (result.reachable) "${latency} мс" else "ошибка проверки"}" +
-                    (download?.kilobitsPerSecond?.let { " • ↓ ${it} Кбит/с" } ?: " • ↓ скорость не измерена")
+                    (measuredSpeed?.let { " • ↓ ${it} Кбит/с" } ?: "")
                 if (snapshot.shouldFailover) {
                     if (isMatrixLockdownEnabled()) {
                         startCrossEngineRecovery(checkedProfileId, "Три последовательные проверки внешней сети завершились ошибкой.")
