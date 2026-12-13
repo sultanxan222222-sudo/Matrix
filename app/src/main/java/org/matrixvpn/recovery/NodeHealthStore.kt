@@ -9,7 +9,8 @@ data class NodeHealthSnapshot(
     val averageLatencyMs: Long,
     val lastSuccessAt: Long,
     val lastTestAt: Long,
-    val averageDownloadKbps: Long = 0L
+    val averageDownloadKbps: Long = 0L,
+    val downloadSampleCount: Int = 0
 ) {
     val sampleCount: Int get() = successes + failures
 }
@@ -21,7 +22,8 @@ object NodeHealthScorer {
         failures: Int,
         latencyMs: Long,
         lastSuccessAgeMs: Long,
-        downloadKbps: Long = 0L
+        downloadKbps: Long = 0L,
+        downloadSamples: Int = 0
     ): Int {
         val total = successes.coerceAtLeast(0) + failures.coerceAtLeast(0)
         if (total == 0) return 45
@@ -41,7 +43,8 @@ object NodeHealthScorer {
             else -> 0.0
         }
         val throughput = when {
-            downloadKbps <= 0L -> 7.5
+            downloadSamples <= 0 -> 7.5
+            downloadKbps <= 0L -> 0.0
             downloadKbps < 128L -> 1.0
             downloadKbps < 512L -> 4.0
             downloadKbps < 2_048L -> 8.0
@@ -64,7 +67,8 @@ object NodeHealthStore {
             averageLatencyMs = item.optLong("averageLatencyMs", 0L),
             lastSuccessAt = item.optLong("lastSuccessAt", 0L),
             lastTestAt = item.optLong("lastTestAt", 0L),
-            averageDownloadKbps = item.optLong("averageDownloadKbps", 0L)
+            averageDownloadKbps = item.optLong("averageDownloadKbps", 0L),
+            downloadSampleCount = item.optInt("downloadSampleCount", 0)
         )
     }
 
@@ -73,7 +77,8 @@ object NodeHealthStore {
         val age = if (health.lastSuccessAt == 0L) Long.MAX_VALUE else
             (System.currentTimeMillis() - health.lastSuccessAt).coerceAtLeast(0L)
         return NodeHealthScorer.score(
-            health.successes, health.failures, health.averageLatencyMs, age, health.averageDownloadKbps
+            health.successes, health.failures, health.averageLatencyMs, age,
+            health.averageDownloadKbps, health.downloadSampleCount
         )
     }
 
@@ -91,15 +96,17 @@ object NodeHealthStore {
             if (current.averageLatencyMs <= 0L) latencyMs.coerceAtLeast(1L)
             else ((current.averageLatencyMs * 3L) + latencyMs.coerceAtLeast(1L)) / 4L
         } else current.averageLatencyMs
-        val nextDownload = if (downloadKbps != null && downloadKbps > 0L) {
-            if (current.averageDownloadKbps <= 0L) downloadKbps
-            else ((current.averageDownloadKbps * 3L) + downloadKbps) / 4L
+        val nextDownload = if (downloadKbps != null) {
+            if (current.downloadSampleCount == 0) downloadKbps.coerceAtLeast(0L)
+            else ((current.averageDownloadKbps * 3L) + downloadKbps.coerceAtLeast(0L)) / 4L
         } else current.averageDownloadKbps
+        val nextDownloadSamples = current.downloadSampleCount + if (downloadKbps != null) 1 else 0
         val next = JSONObject()
             .put("successes", current.successes + if (reachable) 1 else 0)
             .put("failures", current.failures + if (reachable) 0 else 1)
             .put("averageLatencyMs", nextLatency)
             .put("averageDownloadKbps", nextDownload)
+            .put("downloadSampleCount", nextDownloadSamples)
             .put("lastSuccessAt", if (reachable) now else current.lastSuccessAt)
             .put("lastTestAt", now)
         prefs.edit().putString(profileId, next.toString()).apply()
@@ -110,7 +117,7 @@ object NodeHealthStore {
         if (health.sampleCount == 0) return "ещё не проверен"
         val percent = (health.successes * 100) / health.sampleCount
         val latency = if (health.averageLatencyMs > 0L) "${health.averageLatencyMs} мс" else "нет замера"
-        val speed = if (health.averageDownloadKbps > 0L) " • загрузка ${health.averageDownloadKbps} Кбит/с" else ""
+        val speed = if (health.downloadSampleCount > 0) " • загрузка ${health.averageDownloadKbps} Кбит/с" else ""
         return "успех ${percent}% • ${latency}${speed} • тестов ${health.sampleCount}"
     }
 }
