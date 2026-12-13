@@ -1214,6 +1214,8 @@ class MainActivity : Activity() {
                         }
                         if (savedProfiles.isNotEmpty()) break
                         errors.add("$endpointMode: совместимых конфигураций нет")
+                    } catch (endpointError: Exception) {
+                        errors.add("$endpointMode: ${endpointError.message ?: "сервис недоступен"}")
                     } finally {
                         connection?.disconnect()
                     }
