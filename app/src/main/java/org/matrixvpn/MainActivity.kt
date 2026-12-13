@@ -1239,7 +1239,7 @@ class MainActivity : Activity() {
                 // New candidates do not replace the selected profile until the user chooses one.
                 SecureProfileVault.setActive(this, previousVaultProfile)
                 runOnUiThread {
-                    status.text = "Получено WARP-профилей AWG 2.0: ${savedProfiles.size}\nВыберите узел."
+                    status.text = "Получено WARP-профилей: ${savedProfiles.size}\nВыберите узел."
                     connectButton.isEnabled = wireGuardConfig != null
                     showGeneratedWarpProfiles(savedProfiles)
                 }
@@ -1265,7 +1265,7 @@ class MainActivity : Activity() {
             val text = SecureProfileVault.load(this, profile.id)
             val endpoint = if (text == null) "адрес не определён"
                 else VpnProfileInspector.inspect(text).endpointHints.firstOrNull() ?: "адрес не определён"
-            "${profile.name}\n$endpoint\nAWG 2.0 Mobile + CPS5 • ещё не проверен на этом устройстве"
+            "${profile.name}\n$endpoint\nДоступность и скорость проверяются после подключения"
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("ПУЛ WARP • ВЫБОР УЗЛА")
