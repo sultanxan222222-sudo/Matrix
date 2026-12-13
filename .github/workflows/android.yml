@@ -164,7 +164,7 @@ jobs:
       - name: Read MATRIX app version
         id: app-version
         run: |
-          VERSION="$(sed -n 's/.*versionName = "\\(.*\\)".*/\\1/p' app/build.gradle.kts | head -n1)"
+          VERSION="$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | head -n1 | cut -d'"' -f2)"
           test -n "$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
