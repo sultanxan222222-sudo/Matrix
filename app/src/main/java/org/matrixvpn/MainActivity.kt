@@ -1229,8 +1229,10 @@ class MainActivity : Activity() {
     }
 
     private fun showGeneratedWarpProfiles(profiles: List<org.matrixvpn.profile.SavedVpnProfile>) {
-        chooseSavedProfilesWithGarlic(profiles, "WARP")
-        if (garlicProfileSelector.isReady || garlicInitializationInProgress) return
+        if (garlicProfileSelector.isReady || garlicInitializationInProgress) {
+            chooseSavedProfilesWithGarlic(profiles, "WARP")
+            return
+        }
         val labels = profiles.map { profile ->
             val text = SecureProfileVault.load(this, profile.id)
             val endpoint = if (text == null) "адрес не определён"
