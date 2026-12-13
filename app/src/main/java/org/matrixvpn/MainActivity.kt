@@ -36,6 +36,7 @@ import org.amnezia.awg.config.Config
 import org.matrixvpn.network.NetworkWatcher
 import org.matrixvpn.network.TunnelConnectivityProbe
 import org.matrixvpn.network.DownloadSpeedProbe
+import org.matrixvpn.network.CloudflareWarpRegistrationClient
 import org.matrixvpn.caravan.OpenVpnRouteScout
 import org.matrixvpn.caravan.RelayProbeStatus
 import org.matrixvpn.caravan.RelayProbeTarget
@@ -1217,6 +1218,21 @@ class MainActivity : Activity() {
                         connection?.disconnect()
                     }
                 }
+                if (savedProfiles.isEmpty()) {
+                    // Independent fallback: register directly with Cloudflare if the public
+                    // AWG generator is unavailable. These are basic WARP/WireGuard profiles,
+                    // not obfuscated Amnezia profiles.
+                    try {
+                        val directProfiles = CloudflareWarpRegistrationClient.generateProfiles(3)
+                        for (candidate in directProfiles) {
+                            if (savedProfiles.size >= 3) break
+                            Config.parse(ByteArrayInputStream(candidate.content.toByteArray(Charsets.UTF_8)))
+                            savedProfiles.add(SecureProfileVault.save(this, candidate.name, "WARP", candidate.content))
+                        }
+                    } catch (directError: Exception) {
+                        errors.add("Cloudflare Direct: ${directError.message ?: "регистрация не удалась"}")
+                    }
+                }
                 require(savedProfiles.isNotEmpty()) {
                     errors.joinToString("\n").ifBlank { "Генератор не выдал совместимых профилей." }
                 }
@@ -1253,7 +1269,7 @@ class MainActivity : Activity() {
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("ПУЛ WARP • AWG 2.0")
-            .setMessage("Созданы отдельные WARP-регистрации с разными ключами. Выберите профиль для подключения.")
+            .setMessage("Профили подготовлены и проверены на формат. Реальная доступность и скорость проверяются после подключения.")
             .setItems(labels) { _, which ->
                 val chosen = profiles[which]
                 try {
