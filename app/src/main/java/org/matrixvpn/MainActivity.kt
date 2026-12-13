@@ -35,6 +35,7 @@ import org.amnezia.awg.backend.Tunnel.State
 import org.amnezia.awg.config.Config
 import org.matrixvpn.network.NetworkWatcher
 import org.matrixvpn.network.TunnelConnectivityProbe
+import org.matrixvpn.network.DownloadSpeedProbe
 import org.matrixvpn.caravan.OpenVpnRouteScout
 import org.matrixvpn.caravan.RelayProbeStatus
 import org.matrixvpn.caravan.RelayProbeTarget
