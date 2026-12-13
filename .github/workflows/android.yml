@@ -4,9 +4,9 @@ concurrency:
   cancel-in-progress: false
 on:
   push:
-    branches: [main, 'feature/vaynax-hybrid-free-node-pool', 'feature/openvpn3-embedded-engine', 'ui/matrix-globe-glass-traffic', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe', 'fix/matrix-ai-device-diagnostics']
+    branches: [main, 'feature/vaynax-hybrid-free-node-pool', 'feature/openvpn3-embedded-engine', 'ui/matrix-globe-glass-traffic', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe', 'fix/matrix-ai-device-diagnostics', 'fix/matrix-resilience-ai-active']
   pull_request:
-    branches: [main, 'feature/openvpn3-embedded-engine', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe']
+    branches: [main, 'feature/openvpn3-embedded-engine', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe', 'fix/matrix-ai-active-policy']
   workflow_dispatch:
 permissions:
   contents: read
@@ -159,12 +159,12 @@ jobs:
 
       - name: Package MATRIX source with pinned OpenVPN 3 sources
         run: |
-          zip -qr matrix-vpn-source.zip app native docs .github build.gradle.kts settings.gradle.kts gradle.properties third_party/openvpn-connect-rs third_party/garlic-llm
+          zip -qr matrix-vpn-0.8.3-source.zip app native docs .github build.gradle.kts settings.gradle.kts gradle.properties third_party/openvpn-connect-rs third_party/garlic-llm
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: matrix-vpn-0.8.2-full-ai-arm64-apk
+          name: matrix-vpn-0.8.3-full-ai-arm64-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -172,7 +172,7 @@ jobs:
       - name: Upload source package
         uses: actions/upload-artifact@v4
         with:
-          name: matrix-vpn-0.8.2-full-ai-source
-          path: matrix-vpn-source.zip
+          name: matrix-vpn-0.8.3-full-ai-source
+          path: matrix-vpn-0.8.3-source.zip
           if-no-files-found: error
           retention-days: 14
