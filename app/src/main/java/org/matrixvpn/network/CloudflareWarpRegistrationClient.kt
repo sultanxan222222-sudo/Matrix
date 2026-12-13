@@ -137,16 +137,43 @@ object CloudflareWarpRegistrationClient {
             "GET" -> builder.get()
             else -> throw IllegalArgumentException("Unsupported HTTP method.")
         }
-        http.newCall(builder.build()).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (text.length > MAX_RESPONSE_CHARS) throw IOException("Ответ Cloudflare слишком большой.")
-            if (!response.isSuccessful) {
-                val reason = runCatching { JSONObject(text).optString("message") }.getOrNull().orEmpty()
-                throw IOException("Cloudflare API: HTTP ${response.code}" +
-                    (reason.takeIf { it.isNotBlank() }?.let { " • ${it.take(180)}" } ?: ""))
+        val request = builder.build()
+        var lastError: IOException? = null
+        for (attempt in 0..2) {
+            val response = try {
+                http.newCall(request).execute()
+            } catch (error: IOException) {
+                lastError = error
+                if (attempt == 2) throw error
+                Thread.sleep(450L shl attempt)
+                continue
             }
-            return JSONObject(text)
+            try {
+                val responseText = response.body?.string().orEmpty()
+                if (responseText.length > MAX_RESPONSE_CHARS) {
+                    throw IOException("Ответ Cloudflare слишком большой.")
+                }
+                if (!response.isSuccessful) {
+                    val reason = runCatching { JSONObject(responseText).optString("message") }.getOrNull().orEmpty()
+                    val error = IOException("Cloudflare API: HTTP ${response.code}" +
+                        (reason.takeIf { it.isNotBlank() }?.let { " • ${it.take(180)}" } ?: ""))
+                    val retryable = response.code == 408 || response.code == 429 ||
+                        response.code in 500..599
+                    if (retryable && attempt < 2) {
+                        lastError = error
+                        val retryAfter = response.header("Retry-After")?.toLongOrNull()
+                            ?.coerceIn(1L, 4L)?.times(1_000L)
+                        Thread.sleep(retryAfter ?: (450L shl attempt))
+                        continue
+                    }
+                    throw error
+                }
+                return JSONObject(responseText)
+            } finally {
+                response.close()
+            }
         }
+        throw lastError ?: IOException("Cloudflare API не ответил.")
     }
 
     private fun isValidIpv4(value: String): Boolean {
