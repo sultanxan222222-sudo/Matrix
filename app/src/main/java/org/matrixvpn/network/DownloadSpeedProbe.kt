@@ -49,7 +49,8 @@ object DownloadSpeedProbe {
             DownloadProbeResult(received, elapsed, speed)
         } catch (_: Exception) {
             val elapsed = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
-            DownloadProbeResult(received, elapsed, 0L)
+            val partialSpeed = if (received > 0L) (received * 8L) / elapsed else 0L
+            DownloadProbeResult(received, elapsed, partialSpeed)
         } finally {
             connection?.disconnect()
         }
