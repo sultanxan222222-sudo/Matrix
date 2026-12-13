@@ -22,13 +22,36 @@ data class YouTubeProbeResult(
 )
 
 object TunnelConnectivityProbe {
-    fun check(): TunnelProbeResult {
+    /**
+     * A WireGuard/AmneziaWG interface can be created before its first peer handshake
+     * and usable return route are ready. A single immediate HTTPS probe therefore
+     * produces false negatives and can trigger needless profile switching.
+     */
+    fun checkAfterStartup(maxAttempts: Int = 4, retryDelayMs: Long = 1_500L): TunnelProbeResult {
+        require(maxAttempts in 1..5) { "Количество попыток должно быть от 1 до 5." }
+        require(retryDelayMs in 250L..5_000L) { "Интервал повторной проверки недопустим." }
+        var result = check(timeoutMs = 4_000)
+        repeat(maxAttempts - 1) {
+            if (result.reachable) return result
+            try {
+                Thread.sleep(retryDelayMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return result
+            }
+            result = check(timeoutMs = 4_000)
+        }
+        return result
+    }
+
+    fun check(timeoutMs: Int = 7_000): TunnelProbeResult {
+        require(timeoutMs in 1_000..15_000) { "Тайм-аут проверки недопустим." }
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 7_000
-                readTimeout = 7_000
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "MATRIX-VPN/0.1")
             }
