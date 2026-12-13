@@ -1,8 +1,8 @@
-# MATRIX VPN — Hybrid 0.8.1
+# MATRIX VPN — Hybrid 0.8.3
 
 MATRIX is an Android VPN client with separate WARP and VPN modes, an encrypted profile pool, AmneziaWG/WireGuard support, an embedded OpenVPN 3 Core engine, relay selection, and guarded recovery between saved VPN profiles.
 
-## Included in 0.8.1
+## Included in 0.8.3
 
 - WARP-compatible profile generation through a third-party community service and connection through AmneziaWG.
 - Import and connection for WireGuard and AmneziaWG profiles.
@@ -16,6 +16,7 @@ MATRIX is an Android VPN client with separate WARP and VPN modes, an encrypted p
 - Periodic HTTPS reachability and latency checks while the MATRIX process remains alive with an active VPN service; three consecutive failed checks are required before automatic recovery.
 - Optional HTTP CONNECT proxy configuration for TCP-capable OpenVPN profiles. MATRIX creates a separate encrypted copy and preserves the original profile.
 - Compact translucent glass controls, a decorative rotating Matrix globe, and a gold RX/TX display based on MATRIX app-UID traffic counters.
+- Cold-start AI selection queue: if a user chooses WARP/VPN while Garlic is still loading, MATRIX now holds that selection and runs the model as soon as initialization completes; if the model is unavailable, it safely opens the manual picker rather than silently skipping or stalling.
 
 ## Transport and security boundaries
 
@@ -42,7 +43,7 @@ JDK 17, Android SDK 36, Android NDK 27.2, Gradle 8.13. App minSdk 26, targetSdk 
 
 ## MATRIX AI — Garlic Qwen3.5
 
-The `feature/matrix-ai-core` line integrates Garlic LLM with the Qwen3.5-0.8B Q4i model as an internal, on-device network-policy engine. It is not a chatbot and does not expose chat, voice, Python, PS4, or remote inference services.
+The `fix/matrix-ai-active-policy` / `fix/matrix-resilience-ai-active` line integrates Garlic LLM with the Qwen3.5-0.8B Q4i model as an internal, on-device network-policy engine. It is not a chatbot and does not expose chat, voice, Python, PS4, or remote inference services.
 
 - The Android ARM64 native engine is adapted to OpenCL-on-Vulkan through clvk. The original Garlic inference/tokenizer path is retained and the Android build produces the model pack and SPIR-V kernels.
 - The model receives only aggregate health observations, measured HTTPS latency/history, and opaque IDs for a bounded set of saved MATRIX profiles. VPN configuration text, private keys, credentials, raw IP endpoints, DNS contents, and browsing data are not sent to the model.
