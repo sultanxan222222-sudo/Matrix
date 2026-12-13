@@ -161,10 +161,17 @@ jobs:
         run: |
           zip -qr matrix-vpn-0.8.3-source.zip app native docs .github build.gradle.kts settings.gradle.kts gradle.properties third_party/openvpn-connect-rs third_party/garlic-llm
 
+      - name: Read MATRIX app version
+        id: app-version
+        run: |
+          VERSION="$(sed -n 's/.*versionName = "\\(.*\\)".*/\\1/p' app/build.gradle.kts | head -n1)"
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: matrix-vpn-0.8.3-full-ai-arm64-apk
+          name: matrix-vpn-${{ steps.app-version.outputs.version }}-full-ai-arm64-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -172,7 +179,7 @@ jobs:
       - name: Upload source package
         uses: actions/upload-artifact@v4
         with:
-          name: matrix-vpn-0.8.3-full-ai-source
+          name: matrix-vpn-${{ steps.app-version.outputs.version }}-full-ai-source
           path: matrix-vpn-0.8.3-source.zip
           if-no-files-found: error
           retention-days: 14
