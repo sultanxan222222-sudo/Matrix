@@ -12,11 +12,11 @@ android {
     }
     ndkVersion = "27.2.12479018"
     defaultConfig {
-        applicationId = "org.matrixvpn"
+        applicationId = "org.matrixvpn.tv"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 18
-        versionName = "0.8.4"
+        targetSdk = 28
+        versionCode = 19
+        versionName = "0.8.4-tv"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
