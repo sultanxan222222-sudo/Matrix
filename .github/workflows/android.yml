@@ -4,7 +4,7 @@ concurrency:
   cancel-in-progress: true
 on:
   push:
-    branches: [main, 'feature/vaynax-hybrid-free-node-pool', 'feature/openvpn3-embedded-engine', 'ui/matrix-globe-glass-traffic', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe', 'fix/matrix-ai-device-diagnostics', 'fix/matrix-resilience-ai-active', 'fix/matrix-connectivity-stability']
+    branches: [main, 'feature/vaynax-hybrid-free-node-pool', 'feature/openvpn3-embedded-engine', 'ui/matrix-globe-glass-traffic', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe', 'fix/matrix-ai-device-diagnostics', 'fix/matrix-resilience-ai-active', 'fix/matrix-connectivity-stability', 'feat/android-tv-matrix-v2']
   pull_request:
     branches: [main, 'feature/openvpn3-embedded-engine', 'feature/matrix-ai-core', 'feature/matrix-ai-from-globe', 'fix/matrix-ai-active-policy', 'fix/matrix-resilience-ai-active']
   workflow_dispatch:
@@ -171,7 +171,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: matrix-vpn-${{ steps.app-version.outputs.version }}-full-ai-arm64-apk
+          name: matrix-vpn-${{ steps.app-version.outputs.version }}-${{ github.ref_name == 'feat/android-tv-matrix-v2' && 'tv' || 'phone' }}-arm64-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
