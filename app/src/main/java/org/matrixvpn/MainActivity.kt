@@ -2022,7 +2022,12 @@ class MainActivity : Activity() {
             val started = SystemClock.elapsedRealtime()
             val result = TunnelConnectivityProbe.check()
             val latency = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
-            if (checkedProfileId != null) NodeHealthStore.record(this, checkedProfileId, result.reachable, latency)
+            // Measure actual inbound bytes separately; a failed speed test must not
+            // be treated as a failed tunnel handshake.
+            val download = if (result.reachable) DownloadSpeedProbe.measure() else null
+            if (checkedProfileId != null) {
+                NodeHealthStore.record(this, checkedProfileId, result.reachable, latency, download?.kilobitsPerSecond)
+            }
             val snapshot = qualityTracker.record(result.reachable, latency)
             runOnUiThread {
                 qualityProbeInProgress = false
@@ -2033,7 +2038,8 @@ class MainActivity : Activity() {
                     TunnelQuality.UNREACHABLE -> "НЕТ ДОСТУПА"
                     TunnelQuality.UNKNOWN -> "ПРОВЕРКА"
                 }
-                networkStatus.text = "VPN • $label • ${if (result.reachable) "${latency} мс" else "ошибка проверки"}"
+                networkStatus.text = "VPN • $label • ${if (result.reachable) "${latency} мс" else "ошибка проверки"}" +
+                    (download?.kilobitsPerSecond?.let { " • ↓ ${it} Кбит/с" } ?: " • ↓ скорость не измерена")
                 if (snapshot.shouldFailover) {
                     if (isMatrixLockdownEnabled()) {
                         startCrossEngineRecovery(checkedProfileId, "Три последовательные проверки внешней сети завершились ошибкой.")
