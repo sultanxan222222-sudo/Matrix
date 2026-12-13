@@ -92,12 +92,21 @@ object CloudflareWarpRegistrationClient {
                 }
             }
             if (isEmpty()) addAll(listOf(2408, 500, 1701, 4500))
-        }.take(maxProfiles)
+        }
+        // Keep both the API-provided endpoint and the WARP hostname as alternatives:
+        // some networks resolve the hostname to a blocked anycast address.
+        val hosts = listOf(host, ipv4Candidate, "engage.cloudflareclient.com")
+            .filter(::isValidHost)
+            .distinct()
+        val endpointVariants = buildList {
+            for (port in ports) for (candidateHost in hosts) add(candidateHost to port)
+        }.distinct().take(maxProfiles)
 
         val privateKey = keys.privateKey.toBase64()
         val addressLine = if (ipv6 != null) "$ipv4/32, $ipv6/128" else "$ipv4/32"
         val allowedIps = if (ipv6 != null) "0.0.0.0/0, ::/0" else "0.0.0.0/0"
-        return ports.mapIndexed { index, port ->
+        return endpointVariants.mapIndexed { index, variant ->
+            val (endpointHost, port) = variant
             val text = buildString {
                 appendLine("[Interface]")
                 appendLine("PrivateKey = $privateKey")
@@ -108,10 +117,10 @@ object CloudflareWarpRegistrationClient {
                 appendLine("[Peer]")
                 appendLine("PublicKey = $publicKey")
                 appendLine("AllowedIPs = $allowedIps")
-                appendLine("Endpoint = $host:$port")
+                appendLine("Endpoint = $endpointHost:$port")
                 append("PersistentKeepalive = 25")
             }
-            GeneratedWarpProfile("WARP Direct • UDP $port • ${index + 1}", text)
+            GeneratedWarpProfile("WARP Direct • $endpointHost:$port • ${index + 1}", text)
         }
     }
 
