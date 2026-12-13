@@ -478,6 +478,7 @@ class MainActivity : Activity() {
             if (!isFinishing && !isDestroyed) {
                 mainScreenShown = true
                 setContentView(screenRoot)
+                if (isTelevision()) configureTelevisionControls(screenRoot)
                 splashFistIconAnimation?.stop()
                 if (activityStarted) fistIconAnimation?.start()
             }
@@ -1098,7 +1099,50 @@ class MainActivity : Activity() {
         }
     }
 
-        private fun sectionHeading(label: String): TextView = TextView(this).apply {
+        /** Enables reliable D-pad navigation and visible focus on Android TV remotes. */
+    private fun isTelevision(): Boolean {
+        val manager = packageManager
+        return manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEVISION) ||
+            !manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+    }
+
+    private fun configureTelevisionControls(root: android.view.View) {
+        val density = resources.displayMetrics.density
+        fun visit(view: android.view.View) {
+            if (view is Button) {
+                view.isFocusable = true
+                view.isFocusableInTouchMode = true
+                view.isAllCaps = false
+                view.minHeight = maxOf(view.minHeight, (64f * density).toInt())
+                view.textSize = maxOf(view.textSize, 16f)
+                val original = view.background?.constantState?.newDrawable()?.mutate()
+                val focused = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 18f * density
+                    setColor(Color.argb(225, 0, 78, 38))
+                    setStroke((3f * density).toInt(), Color.rgb(0, 255, 105))
+                }
+                val states = android.graphics.drawable.StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused), focused)
+                    if (original != null) addState(intArrayOf(), original)
+                }
+                if (original != null) view.background = states
+            } else if (view is EditText) {
+                view.isFocusable = true
+                view.isFocusableInTouchMode = true
+                view.textSize = maxOf(view.textSize, 18f)
+                view.minHeight = maxOf(view.minHeight, (60f * density).toInt())
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) visit(view.getChildAt(index))
+            }
+        }
+        visit(root)
+        root.post { if (!isFinishing && !isDestroyed) connectButton.requestFocus() }
+    }
+
+    private fun sectionHeading(label: String): TextView = TextView(this).apply {
         text = label
         textSize = 12f
         setTextColor(Color.rgb(0, 255, 70))
