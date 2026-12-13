@@ -122,6 +122,7 @@ class GarlicProfileSelector(context: Context) : Closeable {
                     .put("probe_failure_percent", failurePercent)
                     .put("https_average_ms", sample.averageLatencyMs)
                     .put("download_average_kbps", sample.averageDownloadKbps)
+                    .put("download_sample_count", sample.downloadSampleCount)
                     .put("sample_count", total)
                     .put("age_seconds", ageSeconds)
             )
