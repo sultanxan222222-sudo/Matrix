@@ -143,7 +143,7 @@ object CloudflareWarpRegistrationClient {
     private fun isValidIpv4(value: String): Boolean {
         val parts = value.split(".")
         return parts.size == 4 && parts.all {
-            it.matches(Regex("\\d{1,3}")) && it.toIntOrNull() in 0..255
+            it.matches(Regex("\\d{1,3}")) && (it.toIntOrNull() ?: -1) in 0..255
         }
     }
 
