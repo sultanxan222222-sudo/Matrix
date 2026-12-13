@@ -1268,7 +1268,7 @@ class MainActivity : Activity() {
             "${profile.name}\n$endpoint\nAWG 2.0 Mobile + CPS5 • ещё не проверен на этом устройстве"
         }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("ПУЛ WARP • AWG 2.0")
+            .setTitle("ПУЛ WARP • ВЫБОР УЗЛА")
             .setMessage("Профили подготовлены и проверены на формат. Реальная доступность и скорость проверяются после подключения.")
             .setItems(labels) { _, which ->
                 val chosen = profiles[which]
