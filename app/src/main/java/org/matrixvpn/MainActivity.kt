@@ -134,6 +134,10 @@ class MainActivity : Activity() {
     private val garlicModelPackInstaller by lazy { GarlicModelPackInstaller(applicationContext) }
     private val garlicModelPackRequest = 4110
     @Volatile private var garlicRunToken = 0L
+    @Volatile private var garlicInitializationInProgress = false
+    private var pendingGarlicProfiles: List<org.matrixvpn.profile.SavedVpnProfile>? = null
+    private var pendingGarlicMode: String? = null
+    @Volatile private var pendingGarlicSelectionToken = 0L
     private val qualityMonitorRunnable = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed) return
@@ -687,10 +691,34 @@ class MainActivity : Activity() {
 
     private fun beginGarlicAutopilotSession() {
         garlicRunToken = garlicProfileSelector.beginAutopilot()
-        garlicStatus.text = if (garlicProfileSelector.isReady) {
-            "MATRIX AI • агент активен • анализирует пул профилей…"
+        garlicStatus.text = when {
+            garlicProfileSelector.isReady -> "MATRIX AI • агент активен • анализирует пул профилей…"
+            garlicInitializationInProgress -> "MATRIX AI • модель загружается • выбор будет передан агенту автоматически"
+            else -> "MATRIX AI • модель недоступна; ручной режим сохранён"
+        }
+    }
+
+    /**
+     * Completes a queued profile-selection request after the on-device model
+     * finishes its first load. A cold-start tap must not silently bypass Garlic.
+     */
+    private fun completePendingGarlicSelection(modelReady: Boolean) {
+        val profiles = pendingGarlicProfiles
+        val mode = pendingGarlicMode
+        val token = pendingGarlicSelectionToken
+        pendingGarlicProfiles = null
+        pendingGarlicMode = null
+        pendingGarlicSelectionToken = 0L
+
+        if (profiles.isNullOrEmpty() || mode.isNullOrBlank()) return
+        if (!garlicProfileSelector.isActive(token)) return
+
+        if (modelReady && garlicProfileSelector.isReady) {
+            garlicStatus.text = "MATRIX AI • модель готова • продолжаю отложенный анализ"
+            chooseSavedProfilesWithGarlic(profiles, mode)
         } else {
-            "MATRIX AI • модель недоступна; ручной режим сохранён"
+            garlicStatus.text = "MATRIX AI • OFFLINE • показан безопасный ручной выбор"
+            showSavedModeProfiles(profiles, mode)
         }
     }
 
@@ -698,10 +726,17 @@ class MainActivity : Activity() {
         // Garlic's complete Qwen3.5 model is bundled in the APK. The native
         // loader copies the verified build assets into app-private storage.
         val directory = File(filesDir, "models/garlic")
+        garlicInitializationInProgress = true
         garlicStatus.text = "MATRIX AI • загрузка встроенной модели Garlic…"
         garlicProfileSelector.initialize(directory).whenComplete { result, error ->
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
+                garlicInitializationInProgress = false
+                if (isFinishing || isDestroyed) {
+                    pendingGarlicProfiles = null
+                    pendingGarlicMode = null
+                    pendingGarlicSelectionToken = 0L
+                    return@runOnUiThread
+                }
                 if (error == null && result?.ready == true) {
                     val agentState = if (garlicProfileSelector.isActive(garlicRunToken)) {
                         "автопилот активен"
@@ -709,6 +744,7 @@ class MainActivity : Activity() {
                         "готов к запуску"
                     }
                     garlicStatus.text = "MATRIX AI • GARLIC ONLINE • $agentState • " + result.deviceAbi
+                    completePendingGarlicSelection(true)
                 } else {
                     // Preserve the actual native/runtime failure instead of hiding every
                     // device incompatibility behind the same generic "unavailable" label.
@@ -718,6 +754,7 @@ class MainActivity : Activity() {
                         ?: error?.javaClass?.simpleName
                         ?: "Неизвестная ошибка запуска Garlic."
                     garlicStatus.text = "MATRIX AI • OFFLINE • " + detail.take(180)
+                    completePendingGarlicSelection(false)
                 }
             }
         }
@@ -760,16 +797,20 @@ class MainActivity : Activity() {
                     )
                 } else {
                     garlicStatus.text = "MATRIX AI • " + result.modelName + " проверена • запуск…"
+                    garlicInitializationInProgress = true
                     garlicProfileSelector.initialize(File(result.directory)).whenComplete { initialized, initError ->
                         runOnUiThread {
+                            garlicInitializationInProgress = false
                             if (initError != null || initialized?.ready != true) {
                                 garlicStatus.text = "MATRIX AI • Garlic не запустился на этом устройстве"
                                 showError(
                                     "Garlic не запустился",
                                     initError?.cause?.message ?: initError?.message ?: "Проверьте Vulkan/OpenCL."
                                 )
+                                completePendingGarlicSelection(false)
                             } else {
                                 garlicStatus.text = "MATRIX AI • GARLIC ONLINE • " + initialized.deviceAbi
+                                completePendingGarlicSelection(true)
                             }
                         }
                     }
@@ -783,8 +824,19 @@ class MainActivity : Activity() {
         mode: String
     ) {
         val token = garlicRunToken
-        if (!garlicProfileSelector.isReady || !garlicProfileSelector.isActive(token)) {
+        if (!garlicProfileSelector.isActive(token)) {
             showSavedModeProfiles(profiles, mode)
+            return
+        }
+        if (!garlicProfileSelector.isReady) {
+            if (garlicInitializationInProgress) {
+                pendingGarlicProfiles = profiles.toList()
+                pendingGarlicMode = mode
+                pendingGarlicSelectionToken = token
+                garlicStatus.text = "MATRIX AI • профиль принят • ожидание завершения загрузки модели"
+            } else {
+                showSavedModeProfiles(profiles, mode)
+            }
             return
         }
         garlicStatus.text = "MATRIX AI • Garlic оценивает " + profiles.size + " профилей режима " + mode + "…"
@@ -839,6 +891,9 @@ class MainActivity : Activity() {
     }
 
     private fun emergencyStopAiAndVpn() {
+        pendingGarlicProfiles = null
+        pendingGarlicMode = null
+        pendingGarlicSelectionToken = 0L
         garlicRunToken = garlicProfileSelector.emergencyStop()
         qualityHandler.removeCallbacks(qualityMonitorRunnable)
         manualDisconnectInProgress = true
@@ -1174,10 +1229,8 @@ class MainActivity : Activity() {
     }
 
     private fun showGeneratedWarpProfiles(profiles: List<org.matrixvpn.profile.SavedVpnProfile>) {
-        if (garlicProfileSelector.isReady && garlicProfileSelector.isActive(garlicRunToken)) {
-            chooseSavedProfilesWithGarlic(profiles, "WARP")
-            return
-        }
+        chooseSavedProfilesWithGarlic(profiles, "WARP")
+        if (garlicProfileSelector.isReady || garlicInitializationInProgress) return
         val labels = profiles.map { profile ->
             val text = SecureProfileVault.load(this, profile.id)
             val endpoint = if (text == null) "адрес не определён"
