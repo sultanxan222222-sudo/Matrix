@@ -58,9 +58,18 @@ jobs:
       - name: Configure Android NDK environment
         run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
+      - name: Cache Garlic native toolchain and build outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/garlic-android
+          key: garlic-clvk-${{ runner.os }}-${{ hashFiles('native/garlic_android/**') }}-d73cb4bd
+          restore-keys: |
+            garlic-clvk-${{ runner.os }}-
+
       - name: Build Garlic Qwen3.5 OpenCL-on-Vulkan runtime for ARM64
         env:
-          GARLIC_BUILD_JOBS: "2"
+          GARLIC_BUILD_JOBS: "4"
+          GARLIC_ANDROID_WORK: ${{ runner.temp }}/garlic-android
         run: |
           set -euxo pipefail
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
@@ -159,7 +168,7 @@ jobs:
 
       - name: Package MATRIX source with pinned OpenVPN 3 sources
         run: |
-          zip -qr matrix-vpn-0.8.3-source.zip app native docs .github build.gradle.kts settings.gradle.kts gradle.properties third_party/openvpn-connect-rs third_party/garlic-llm
+          zip -qr matrix-source.zip app native docs .github build.gradle.kts settings.gradle.kts gradle.properties third_party/openvpn-connect-rs third_party/garlic-llm
 
       - name: Read MATRIX app version
         id: app-version
