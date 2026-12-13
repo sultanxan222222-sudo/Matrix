@@ -121,6 +121,7 @@ class GarlicProfileSelector(context: Context) : Closeable {
                     .put("failure_count", sample.failures)
                     .put("probe_failure_percent", failurePercent)
                     .put("https_average_ms", sample.averageLatencyMs)
+                    .put("download_average_kbps", sample.averageDownloadKbps)
                     .put("sample_count", total)
                     .put("age_seconds", ageSeconds)
             )
@@ -133,7 +134,7 @@ class GarlicProfileSelector(context: Context) : Closeable {
             .put("current_tunnel_health", if (tunnelActive) "UNREACHABLE" else "DISCONNECTED")
             .put(
                 "selection_objective",
-                "Choose only among MATRIX-authorized saved profiles. Prefer recent successful HTTPS checks, fewer failures and lower measured average HTTPS duration. Never infer unmeasured performance."
+                "Choose only among MATRIX-authorized saved profiles. Prefer recent successful HTTPS checks, fewer failures, lower measured HTTPS duration, and higher measured download throughput. Never infer unmeasured performance."
             )
             .put("tunnel_active", tunnelActive)
             .put("current_profile_id", currentProfileId ?: JSONObject.NULL)
