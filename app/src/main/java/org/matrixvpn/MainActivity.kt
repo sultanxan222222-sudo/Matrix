@@ -2042,11 +2042,12 @@ class MainActivity : Activity() {
             val started = SystemClock.elapsedRealtime()
             val result = TunnelConnectivityProbe.check()
             val latency = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
-            // Reachability is checked every 30 seconds, but the 512 KiB throughput
-            // sample is throttled to once per 10 minutes to avoid wasting mobile data.
+            // Reachability is checked every 30 seconds. The independent 512 KiB
+            // download sample runs even when HTTPS reachability failed, so a tunnel
+            // with outbound packets but almost no inbound traffic is recorded as 0.
+            // Throttle it to once per 10 minutes to conserve mobile data.
             val now = SystemClock.elapsedRealtime()
-            val shouldMeasureDownload = result.reachable &&
-                now - lastDownloadProbeAt >= DOWNLOAD_PROBE_INTERVAL_MS
+            val shouldMeasureDownload = now - lastDownloadProbeAt >= DOWNLOAD_PROBE_INTERVAL_MS
             val download = if (shouldMeasureDownload) {
                 lastDownloadProbeAt = now
                 DownloadSpeedProbe.measure()
