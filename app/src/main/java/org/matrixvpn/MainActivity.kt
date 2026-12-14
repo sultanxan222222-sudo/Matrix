@@ -173,8 +173,8 @@ class MainActivity : Activity() {
             if (openVpnRunning || openVpnState == MatrixVpnService.STATE_ERROR) {
                 status.text = "Встроенный OpenVPN 3 • $openVpnState\n$message"
             }
-            connectButton.isEnabled = !emergencyStopInProgress
-            warpModeButton.isEnabled = !emergencyStopInProgress
+            connectButton.isEnabled = !emergencyStopInProgress && !vpnStopInProgress
+            warpModeButton.isEnabled = !emergencyStopInProgress && !vpnStopInProgress
             refreshModeButtons()
             when (openVpnState) {
                 MatrixVpnService.STATE_CONNECTED -> {
@@ -602,7 +602,7 @@ class MainActivity : Activity() {
             button.animate().scaleX(if (selected) 1.015f else 1f)
                 .scaleY(if (selected) 1.015f else 1f).setDuration(220L).start()
         }
-        if (emergencyStopInProgress) {
+        if (emergencyStopInProgress || vpnStopInProgress) {
             warpModeButton.text = "ОТКЛЮЧЕНИЕ…"
             connectButton.text = "ОТКЛЮЧЕНИЕ…"
             warpModeButton.isEnabled = false
