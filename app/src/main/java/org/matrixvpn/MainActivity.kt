@@ -754,9 +754,10 @@ class MainActivity : Activity() {
         aiPowerButton.isEnabled = !pendingAiStopAfterRecovery
         aiPowerButton.text = when {
             pendingAiStopAfterRecovery -> "MATRIX AI • ЗАВЕРШАЕТ ПЕРЕКЛЮЧЕНИЕ…"
-            active && garlicProfileSelector.isReady -> "MATRIX AI • ВЫКЛЮЧИТЬ"
-            active -> "MATRIX AI • ЗАГРУЖАЕТСЯ… • ВЫКЛЮЧИТЬ"
-            else -> "MATRIX AI • ВКЛЮЧИТЬ"
+            active && garlicProfileSelector.isReady -> "MATRIX AI • УСНУТЬ"
+            active && garlicInitializationInProgress -> "MATRIX AI • ЗАГРУЖАЕТСЯ… • СТОП"
+            active -> "MATRIX AI • OFFLINE • СТОП"
+            else -> "MATRIX AI • ПРОСНУТЬСЯ"
         }
     }
 
@@ -2423,6 +2424,7 @@ class MainActivity : Activity() {
             status.text = "$reason\nВ пуле нет другого сохранённого профиля этого режима. Текущий туннель оставлен включённым."
             refreshModeButtons()
             scheduleQualityMonitor(QUALITY_INTERVAL_MS)
+            finishDeferredAiStop()
             return
         }
 
