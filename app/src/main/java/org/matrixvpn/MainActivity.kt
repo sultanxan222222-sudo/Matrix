@@ -116,7 +116,11 @@ class MainActivity : Activity() {
     private var pendingRecoveryExcludedId: String? = null
     private var pendingRecoveryPreferredIds: List<String> = emptyList()
     @Volatile private var pendingRecoveryGarlicToken: Long? = null
-    @Volatile private var pendingGarlicPermissionToken: Long? = null
+    @Volatile private var pendingVpnOperationToken: Long? = null
+    @Volatile private var vpnOperationGeneration = 0L
+    @Volatile private var activeVpnOperationToken = 0L
+    @Volatile private var vpnStopInProgress = false
+    @Volatile private var pendingAiStopAfterRecovery = false
     private var openVpnRunning = false
     private var openVpnState: String = MatrixVpnService.STATE_DISCONNECTED
     private var openVpnReceiverRegistered = false
@@ -135,6 +139,7 @@ class MainActivity : Activity() {
     @Volatile private var wireGuardStartupToken = 0L
     @Volatile private var engineSwitchInProgress = false
     private lateinit var garlicStatus: TextView
+    private lateinit var aiPowerButton: Button
     private lateinit var emergencyStopButton: Button
     private val garlicProfileSelector by lazy { GarlicProfileSelector(applicationContext) }
     private val garlicModelPackInstaller by lazy { GarlicModelPackInstaller(applicationContext) }
@@ -332,6 +337,11 @@ class MainActivity : Activity() {
                 showError("MATRIX AI • диагностика", text?.toString() ?: "Статус AI пока недоступен.")
             }
         }
+        aiPowerButton = Button(this).apply {
+            text = "MATRIX AI • ВКЛЮЧИТЬ"
+            isAllCaps = false
+            setOnClickListener { toggleGarlicAutopilot() }
+        }
         val installGarlicButton = Button(this).apply {
             text = "MATRIX AI • УСТАНОВИТЬ МОДЕЛЬ"
             setOnClickListener { chooseGarlicModelPack() }
@@ -389,6 +399,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 14, 14, 14)
             background = glassSurface(Color.argb(30, 130, 205, 175), Color.argb(78, 135, 175, 145), 26f)
+            addView(garlicStatus, menuButtonParams())
+            addView(aiPowerButton, menuButtonParams())
             addView(pasteButton, menuButtonParams())
             addView(importButton, menuButtonParams())
             addView(findVpnButton, menuButtonParams())
@@ -420,7 +432,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton).forEachIndexed { index, button ->
+        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton, aiPowerButton).forEachIndexed { index, button ->
             button.background = glassSurface(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
                 Color.argb(92, 170, 205, 175), 20f
@@ -446,6 +458,7 @@ class MainActivity : Activity() {
         emergencyStopButton.stateListAnimator = null
         styleGlassModeButton(warpModeButton, false)
         styleGlassModeButton(connectButton, false)
+        refreshAiPowerButton()
         help.setTextColor(Color.rgb(165, 198, 184))
         help.textSize = 12f
         val density = resources.displayMetrics.density
@@ -627,7 +640,6 @@ class MainActivity : Activity() {
             else showError("VPN уже активен", "Сначала отключите текущий VPN, затем включите WARP.")
             return
         }
-        beginGarlicAutopilotSession()
         val profiles = SecureProfileVault.list(this).filter { it.provider.equals("WARP", true) }
         if (profiles.isEmpty()) fetchFreeWarpProfile() else chooseSavedProfilesWithGarlic(profiles, "WARP")
     }
@@ -647,7 +659,6 @@ class MainActivity : Activity() {
             else showError("WARP уже активен", "Сначала отключите WARP, затем включите VPN.")
             return
         }
-        beginGarlicAutopilotSession()
         val profiles = SecureProfileVault.list(this).filter { !it.provider.equals("WARP", true) }
         if (profiles.isEmpty()) {
             searchVpnServices()
@@ -711,10 +722,26 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshAiPowerButton() {
+        if (!::aiPowerButton.isInitialized) return
+        val active = garlicProfileSelector.isActive(garlicRunToken)
+        aiPowerButton.isEnabled = !pendingAiStopAfterRecovery
+        aiPowerButton.text = when {
+            pendingAiStopAfterRecovery -> "MATRIX AI • ЗАВЕРШАЕТ ПЕРЕКЛЮЧЕНИЕ…"
+            active && garlicProfileSelector.isReady -> "MATRIX AI • ВЫКЛЮЧИТЬ"
+            active -> "MATRIX AI • ЗАГРУЖАЕТСЯ… • ВЫКЛЮЧИТЬ"
+            else -> "MATRIX AI • ВКЛЮЧИТЬ"
+        }
+    }
+
     private fun restoreGarlicAutopilotState() {
         garlicRunToken = garlicProfileSelector.restoreAutopilot()
-        garlicStatus.text = if (garlicRunToken != 0L) "MATRIX AI • автопилот включён • готов к анализу"
-            else "MATRIX AI • ожидание команды"
+        garlicStatus.text = if (garlicRunToken != 0L) {
+            "MATRIX AI • автопилот включён • готов к анализу"
+        } else {
+            "MATRIX AI • СПИТ • нажмите кнопку для запуска"
+        }
+        refreshAiPowerButton()
     }
 
     private fun beginGarlicAutopilotSession() {
@@ -724,12 +751,94 @@ class MainActivity : Activity() {
             garlicInitializationInProgress -> "MATRIX AI • модель загружается • выбор будет передан агенту автоматически"
             else -> "MATRIX AI • модель недоступна; ручной режим сохранён"
         }
+        refreshAiPowerButton()
     }
 
-    /**
-     * Completes a queued profile-selection request after the on-device model
-     * finishes its first load. A cold-start tap must not silently bypass Garlic.
-     */
+    private fun toggleGarlicAutopilot() {
+        if (pendingAiStopAfterRecovery) return
+        if (garlicProfileSelector.isActive(garlicRunToken)) {
+            if (autoRecoveryInProgress) {
+                pendingAiStopAfterRecovery = true
+                garlicStatus.text = "MATRIX AI • завершаю уже начатое безопасное переключение; новые задачи не запускаются"
+                refreshAiPowerButton()
+                return
+            }
+            stopGarlicAutopilotOnly()
+            return
+        }
+
+        beginGarlicAutopilotSession()
+        val token = garlicRunToken
+        if (!garlicProfileSelector.isReady) {
+            garlicStatus.text = if (garlicInitializationInProgress) {
+                "MATRIX AI • просыпается • загружается модель"
+            } else {
+                "MATRIX AI • просыпается • повторная инициализация модели"
+            }
+            if (!garlicInitializationInProgress) initializeInstalledGarlicModel()
+            refreshAiPowerButton()
+            return
+        }
+        analyzeCurrentProfilePool(token)
+    }
+
+    private fun stopGarlicAutopilotOnly() {
+        if (autoRecoveryInProgress) {
+            pendingAiStopAfterRecovery = true
+            refreshAiPowerButton()
+            return
+        }
+        pendingGarlicProfiles = null
+        pendingGarlicMode = null
+        pendingGarlicSelectionToken = 0L
+        pendingRecoveryReason = null
+        pendingRecoveryExcludedId = null
+        pendingRecoveryPreferredIds = emptyList()
+        pendingRecoveryGarlicToken = null
+        garlicRunToken = garlicProfileSelector.emergencyStop()
+        pendingAiStopAfterRecovery = false
+        garlicStatus.text = "MATRIX AI • СПИТ • VPN-туннель не затронут"
+        refreshAiPowerButton()
+    }
+
+    private fun finishDeferredAiStop() {
+        if (!pendingAiStopAfterRecovery) return
+        stopGarlicAutopilotOnly()
+    }
+
+    private fun analyzeCurrentProfilePool(token: Long) {
+        if (!garlicProfileSelector.isActive(token)) return
+        val profiles = SecureProfileVault.list(this)
+        if (profiles.isEmpty()) {
+            garlicStatus.text = "MATRIX AI • ONLINE • добавьте профиль — начну проверку узлов"
+            refreshAiPowerButton()
+            return
+        }
+        garlicStatus.text = "MATRIX AI • анализирую сохранённые профили и историю каналов…"
+        garlicProfileSelector.recommend(
+            suppliedProfiles = profiles,
+            tunnelActive = false,
+            currentProfileId = null,
+            excludedProfileIds = emptySet(),
+            token = token
+        ).whenComplete { chosen, error ->
+            runOnUiThread {
+                if (!garlicProfileSelector.isActive(token)) return@runOnUiThread
+                garlicStatus.text = if (error == null && chosen != null) {
+                    "MATRIX AI • ONLINE • " + garlicProfileSelector.lastDecisionSummary
+                } else {
+                    "MATRIX AI • ONLINE • профильных данных пока недостаточно; жду следующую задачу"
+                }
+                if (chosen != null) {
+                    status.text = "MATRIX AI изучил пул из " + profiles.size +
+                        " профилей. Рекомендация: " + chosen.name +
+                        ". Подключение без вашей команды не выполнялось."
+                }
+                refreshAiPowerButton()
+            }
+        }
+    }
+
     private fun completePendingGarlicSelection(modelReady: Boolean) {
         val profiles = pendingGarlicProfiles
         val mode = pendingGarlicMode
@@ -772,6 +881,8 @@ class MainActivity : Activity() {
                         "готов к запуску"
                     }
                     garlicStatus.text = "MATRIX AI • GARLIC ONLINE • $agentState • " + result.deviceAbi
+                    refreshAiPowerButton()
+                    if (garlicProfileSelector.isActive(garlicRunToken)) analyzeCurrentProfilePool(garlicRunToken)
                     completePendingGarlicSelection(true)
                 } else {
                     // Preserve the actual native/runtime failure instead of hiding every
@@ -782,6 +893,7 @@ class MainActivity : Activity() {
                         ?: error?.javaClass?.simpleName
                         ?: "Неизвестная ошибка запуска Garlic."
                     garlicStatus.text = "MATRIX AI • OFFLINE • " + detail.take(180)
+                    refreshAiPowerButton()
                     completePendingGarlicSelection(false)
                 }
             }
@@ -1346,7 +1458,6 @@ class MainActivity : Activity() {
      * vault, and connected with the embedded OpenVPN 3 Core through MatrixVpnService.
      */
     private fun searchVpnServices() {
-        beginGarlicAutopilotSession()
         status.text = "Поиск работающих добровольческих узлов MATRIX…"
         connectButton.isEnabled = false
         val loading = AlertDialog.Builder(this)
@@ -1781,7 +1892,6 @@ class MainActivity : Activity() {
     }
 
         private fun showProfilePoolDialog() {
-        beginGarlicAutopilotSession()
         val profiles = SecureProfileVault.list(this)
             .sortedWith(compareByDescending<org.matrixvpn.profile.SavedVpnProfile> { NodeHealthStore.score(this, it.id) }
                 .thenByDescending { it.createdAt })
