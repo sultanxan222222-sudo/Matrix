@@ -72,7 +72,7 @@ object TunnelConnectivityProbe {
                 if (code in 200..299) {
                     val body = if (label == "Cloudflare") {
                         runCatching {
-                            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(32_000) }
+                            connection!!.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(32_000) }
                         }.getOrDefault("")
                     } else ""
                     val warp = body.lineSequence().firstOrNull { it.startsWith("warp=") }?.substringAfter('=')
