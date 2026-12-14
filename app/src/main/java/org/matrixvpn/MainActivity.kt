@@ -179,7 +179,7 @@ class MainActivity : Activity() {
                     qualityTracker.reset()
                     val userStopped = manualDisconnectInProgress
                     manualDisconnectInProgress = false
-                    if (userStopped) {
+                    if (userStopped && !emergencyStopInProgress) {
                         engineSwitchInProgress = false
                         connectButton.isEnabled = true
                         warpModeButton.isEnabled = true
@@ -194,7 +194,7 @@ class MainActivity : Activity() {
                     manualDisconnectInProgress = false
                     // Do not unlock a user-initiated mode switch when the old engine reports down.
                     // The exclusive-start worker still has to stop and verify both backends.
-                    if (userStopped) {
+                    if (userStopped && !emergencyStopInProgress) {
                         engineSwitchInProgress = false
                         connectButton.isEnabled = true
                         warpModeButton.isEnabled = true
