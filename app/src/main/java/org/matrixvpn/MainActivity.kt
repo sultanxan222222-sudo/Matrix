@@ -125,6 +125,7 @@ class MainActivity : Activity() {
     private var openVpnState: String = MatrixVpnService.STATE_DISCONNECTED
     private var openVpnReceiverRegistered = false
     private val qualityHandler = Handler(Looper.getMainLooper())
+    private val wireGuardLifecycleLock = Any()
     private var fistIconAnimation: Animatable? = null
     private var splashFistIconAnimation: Animatable? = null
     private var activityStarted = false
@@ -1259,8 +1260,10 @@ class MainActivity : Activity() {
 
     private fun stopWireGuardAndWait(timeoutMs: Long = 5_000L): Boolean {
         return try {
-            if (isWireGuardActive()) {
-                wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
+            synchronized(wireGuardLifecycleLock) {
+                if (isWireGuardActive()) {
+                    wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
+                }
             }
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
             while (SystemClock.elapsedRealtime() < deadline) {
@@ -2213,7 +2216,18 @@ class MainActivity : Activity() {
                     finishCancelledWireGuardStartup(token)
                     return@Thread
                 }
-                wireGuardBackend.setState(matrixTunnel, State.UP, config)
+                val started = synchronized(wireGuardLifecycleLock) {
+                    if (!isVpnOperationActive(token)) {
+                        false
+                    } else {
+                        wireGuardBackend.setState(matrixTunnel, State.UP, config)
+                        true
+                    }
+                }
+                if (!started) {
+                    finishCancelledWireGuardStartup(token)
+                    return@Thread
+                }
                 if (!isVpnOperationActive(token)) {
                     // The stop worker owns shutdown now. A stale startup worker must not
                     // issue DOWN later and accidentally tear down a newly selected profile.
@@ -2244,7 +2258,7 @@ class MainActivity : Activity() {
                 finalText = "Ошибка запуска VPN: " + (e.message ?: e.javaClass.simpleName)
                 // Never let an obsolete worker turn off a later user session.
                 if (isVpnOperationActive(token)) {
-                    try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
+                    runCatching { stopWireGuardAndWait(3_000L) }
                 }
             }
             if (!isVpnOperationActive(token)) {
@@ -2504,7 +2518,18 @@ class MainActivity : Activity() {
                             ImportedVpnProfile.Format.WIREGUARD,
                             ImportedVpnProfile.Format.AMNEZIAWG -> {
                                 val config = Config.parse(ByteArrayInputStream(raw.toByteArray(Charsets.UTF_8)))
-                                wireGuardBackend.setState(matrixTunnel, State.UP, config)
+                                val startedTunnel = synchronized(wireGuardLifecycleLock) {
+                                    if (!garlicProfileSelector.isActive(recoveryToken)) {
+                                        false
+                                    } else {
+                                        wireGuardBackend.setState(matrixTunnel, State.UP, config)
+                                        true
+                                    }
+                                }
+                                if (!startedTunnel) {
+                                    attempts.add("Автоматическое восстановление отменено до запуска следующего туннеля.")
+                                    break
+                                }
                                 Thread.sleep(1_500L)
                                 val started = SystemClock.elapsedRealtime()
                                 val probe = TunnelConnectivityProbe.check()
