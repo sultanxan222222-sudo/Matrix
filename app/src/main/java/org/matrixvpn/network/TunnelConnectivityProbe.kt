@@ -27,10 +27,10 @@ object TunnelConnectivityProbe {
      * and usable return route are ready. A single immediate HTTPS probe therefore
      * produces false negatives and can trigger needless profile switching.
      */
-    fun checkAfterStartup(maxAttempts: Int = 4, retryDelayMs: Long = 1_500L): TunnelProbeResult {
-        require(maxAttempts in 1..5) { "Количество попыток должно быть от 1 до 5." }
+    fun checkAfterStartup(maxAttempts: Int = 2, retryDelayMs: Long = 800L): TunnelProbeResult {
+        require(maxAttempts in 1..4) { "Количество попыток должно быть от 1 до 4." }
         require(retryDelayMs in 250L..5_000L) { "Интервал повторной проверки недопустим." }
-        var result = check(timeoutMs = 4_000)
+        var result = check(timeoutMs = 2_500)
         repeat(maxAttempts - 1) {
             if (result.reachable) return result
             try {
@@ -39,45 +39,71 @@ object TunnelConnectivityProbe {
                 Thread.currentThread().interrupt()
                 return result
             }
-            result = check(timeoutMs = 4_000)
+            result = check(timeoutMs = 2_500)
         }
         return result
     }
 
-    fun check(timeoutMs: Int = 7_000): TunnelProbeResult {
+    /**
+     * Uses two independent HTTPS reachability endpoints. A single Cloudflare
+     * hostname failure is not treated as proof that the tunnel is unusable.
+     */
+    fun check(timeoutMs: Int = 3_500): TunnelProbeResult {
         require(timeoutMs in 1_000..15_000) { "Тайм-аут проверки недопустим." }
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "MATRIX-VPN/0.1")
+        val endpoints = listOf(
+            "https://www.cloudflare.com/cdn-cgi/trace" to "Cloudflare",
+            "https://connectivitycheck.gstatic.com/generate_204" to "Google"
+        )
+        val failures = mutableListOf<String>()
+        for ((endpoint, label) in endpoints) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs
+                    instanceFollowRedirects = false
+                    useCaches = false
+                    setRequestProperty("Cache-Control", "no-cache")
+                    setRequestProperty("User-Agent", "MATRIX-VPN/0.8.5")
+                    setRequestProperty("Accept", "*/*")
+                }
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = if (label == "Cloudflare") {
+                        runCatching {
+                            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(32_000) }
+                        }.getOrDefault("")
+                    } else ""
+                    val warp = body.lineSequence().firstOrNull { it.startsWith("warp=") }?.substringAfter('=')
+                    return TunnelProbeResult(
+                        true,
+                        code,
+                        warp,
+                        if (warp == "on" || warp == "plus") {
+                            "Внешний HTTPS доступен; статус Cloudflare WARP: " + warp + "."
+                        } else {
+                            "Внешний HTTPS доступен через контрольный узел " + label +
+                                ". Статус Cloudflare WARP: " + (warp ?: "не сообщён") + "."
+                        }
+                    )
+                }
+                failures.add(label + ": HTTP " + code)
+            } catch (error: Exception) {
+                failures.add(label + ": " + (error.message ?: error.javaClass.simpleName))
+            } finally {
+                connection?.disconnect()
             }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                TunnelProbeResult(false, code, null, "Внешняя проверка HTTPS вернула код HTTP $code.")
-            } else {
-                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(32_000) }
-                val warp = body.lineSequence().firstOrNull { it.startsWith("warp=") }?.substringAfter('=')
-                TunnelProbeResult(
-                    true,
-                    code,
-                    warp,
-                    if (warp == "on" || warp == "plus") {
-                        "Внешний HTTPS доступен; статус Cloudflare WARP: $warp."
-                    } else {
-                        "Внешний HTTPS доступен при активном туннеле. Статус Cloudflare WARP: ${warp ?: "не сообщён"}."
-                    }
-                )
-            }
-        } catch (e: Exception) {
-            TunnelProbeResult(false, null, null, "Не удалось проверить внешний HTTPS: ${e.message ?: e.javaClass.simpleName}")
-        } finally {
-            connection?.disconnect()
         }
+        return TunnelProbeResult(
+            false,
+            null,
+            null,
+            "Обе контрольные HTTPS-проверки не прошли. Это не доказывает отсутствие peer-handshake. " +
+                failures.joinToString("; ")
+        )
     }
+
     /**
      * Tests the YouTube web endpoint from the app process while the Android VPN is active.
      * This is a reachability diagnostic only; it does not certify video CDN throughput.
