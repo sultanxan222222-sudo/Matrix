@@ -737,6 +737,11 @@ class MainActivity : Activity() {
     }
 
     private fun requestSelectedProfileVpnPermission() {
+        if (emergencyStopInProgress || vpnStopInProgress || engineSwitchInProgress ||
+            wireGuardStartupInProgress || autoRecoveryInProgress) {
+            status.text = "Подключение не начато: MATRIX уже выполняет переключение или остановку VPN."
+            return
+        }
         val token = beginVpnOperation()
         pendingVpnOperationToken = token
         val permission = VpnService.prepare(this)
@@ -1067,6 +1072,10 @@ class MainActivity : Activity() {
         cancelVpnOperation()
         pendingVpnOperationToken = null
         pendingOpenVpnStart = false
+        pendingRecoveryReason = null
+        pendingRecoveryExcludedId = null
+        pendingRecoveryPreferredIds = emptyList()
+        pendingRecoveryGarlicToken = null
         qualityHandler.removeCallbacks(qualityMonitorRunnable)
         manualDisconnectInProgress = true
         engineSwitchInProgress = true
