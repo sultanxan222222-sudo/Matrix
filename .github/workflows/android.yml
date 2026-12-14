@@ -189,6 +189,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: matrix-vpn-${{ steps.app-version.outputs.version }}-full-ai-source
-          path: matrix-vpn-0.8.3-source.zip
+          path: matrix-source.zip
           if-no-files-found: error
           retention-days: 14
