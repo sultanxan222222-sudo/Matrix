@@ -1435,7 +1435,7 @@ class MainActivity : Activity() {
         val mirrorFailure: Exception
         try {
             val mirror = fetchVpnGateMirror()
-            val ordered = prioritizeVpnGateServers(mirror.first, liveMirrorIps)
+            val ordered = prioritizeVpnGateServers(mirror.first, liveMirrorIps).take(30)
             val matches = ordered.count { it.ip in liveMirrorIps }
             val liveLabel = if (liveMirrorIps.isEmpty()) "" else
                 " • live-зеркало: " + matches + " совпадений"
@@ -1655,7 +1655,7 @@ class MainActivity : Activity() {
         require(servers.isNotEmpty()) { "Проверенный снимок не содержит корректных OpenVPN-конфигураций." }
         return Pair(
             servers.sortedWith(compareByDescending<VpnGateServer> { it.score }
-                .thenBy { if (it.ping < 0) Long.MAX_VALUE else it.ping }).take(30),
+                .thenBy { if (it.ping < 0) Long.MAX_VALUE else it.ping }),
             snapshotIndex.optString("fetched_at").replace("T", " ").take(16)
         )
     }
