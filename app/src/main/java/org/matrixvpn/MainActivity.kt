@@ -280,7 +280,7 @@ class MainActivity : Activity() {
             fistIconAnimation = drawable as? Animatable
         }
         val menuSubtitle = TextView(this).apply {
-            text = "PRIVATE NETWORK  /  0.8.2"
+            text = "PRIVATE NETWORK  /  0.8.5"
             textSize = 11f
             letterSpacing = 0.18f
             setTextColor(Color.rgb(166, 210, 190))
@@ -290,7 +290,7 @@ class MainActivity : Activity() {
         val connectionHeading = sectionHeading("СОСТОЯНИЕ СОЕДИНЕНИЯ")
         val helpHeading = sectionHeading("СПРАВКА")
         status = TextView(this).apply {
-            text = "MATRIX GLASS  •  0.8.2\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
+            text = "MATRIX GLASS  •  0.8.5\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
             textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -328,7 +328,7 @@ class MainActivity : Activity() {
             setOnClickListener { showRecoveryStatus() }
         }
         garlicStatus = TextView(this).apply {
-            text = "MATRIX AI • Garlic: модель не установлена"
+            text = "MATRIX AI • встроенная модель загружается…"
             textSize = 11.5f
             setTextColor(Color.rgb(180, 225, 195))
             gravity = Gravity.CENTER
@@ -897,6 +897,7 @@ class MainActivity : Activity() {
         val directory = File(filesDir, "models/garlic")
         garlicInitializationInProgress = true
         garlicStatus.text = "MATRIX AI • загрузка встроенной модели Garlic…"
+        refreshAiPowerButton()
         garlicProfileSelector.initialize(directory).whenComplete { result, error ->
             runOnUiThread {
                 garlicInitializationInProgress = false
@@ -970,10 +971,12 @@ class MainActivity : Activity() {
                 } else {
                     garlicStatus.text = "MATRIX AI • " + result.modelName + " проверена • запуск…"
                     garlicInitializationInProgress = true
+                    refreshAiPowerButton()
                     garlicProfileSelector.initialize(File(result.directory)).whenComplete { initialized, initError ->
                         runOnUiThread {
                             garlicInitializationInProgress = false
                             if (initError != null || initialized?.ready != true) {
+                                refreshAiPowerButton()
                                 garlicStatus.text = "MATRIX AI • Garlic не запустился на этом устройстве"
                                 showError(
                                     "Garlic не запустился",
@@ -981,6 +984,7 @@ class MainActivity : Activity() {
                                 )
                                 completePendingGarlicSelection(false)
                             } else {
+                                refreshAiPowerButton()
                                 garlicStatus.text = "MATRIX AI • GARLIC ONLINE • " + initialized.deviceAbi
                                 completePendingGarlicSelection(true)
                             }
