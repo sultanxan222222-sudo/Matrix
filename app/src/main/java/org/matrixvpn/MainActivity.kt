@@ -130,6 +130,7 @@ class MainActivity : Activity() {
     @Volatile private var lastDownloadProbeAt = 0L
     @Volatile private var autoRecoveryInProgress = false
     @Volatile private var manualDisconnectInProgress = false
+    @Volatile private var emergencyStopInProgress = false
     @Volatile private var wireGuardStartupInProgress = false
     @Volatile private var engineSwitchInProgress = false
     private lateinit var garlicStatus: TextView
@@ -166,8 +167,8 @@ class MainActivity : Activity() {
             if (openVpnRunning || openVpnState == MatrixVpnService.STATE_ERROR) {
                 status.text = "Встроенный OpenVPN 3 • $openVpnState\n$message"
             }
-            connectButton.isEnabled = openVpnState != MatrixVpnService.STATE_CONNECTING &&
-                openVpnState != MatrixVpnService.STATE_DISCONNECTING
+            connectButton.isEnabled = !emergencyStopInProgress
+            warpModeButton.isEnabled = !emergencyStopInProgress
             refreshModeButtons()
             when (openVpnState) {
                 MatrixVpnService.STATE_CONNECTED -> {
@@ -587,6 +588,20 @@ class MainActivity : Activity() {
             button.animate().scaleX(if (selected) 1.015f else 1f)
                 .scaleY(if (selected) 1.015f else 1f).setDuration(220L).start()
         }
+        if (emergencyStopInProgress) {
+            warpModeButton.text = "ОТКЛЮЧЕНИЕ…"
+            connectButton.text = "ОТКЛЮЧЕНИЕ…"
+            warpModeButton.isEnabled = false
+            connectButton.isEnabled = false
+            return
+        }
+        if (engineSwitchInProgress || wireGuardStartupInProgress || autoRecoveryInProgress) {
+            warpModeButton.text = "ОСТАНОВИТЬ MATRIX"
+            connectButton.text = "ОСТАНОВИТЬ MATRIX"
+            warpModeButton.isEnabled = true
+            connectButton.isEnabled = true
+            return
+        }
         warpModeButton.text = if (warpActive) "WARP  •  ОТКЛЮЧИТЬ" else "WARP  •  ВКЛЮЧИТЬ"
         connectButton.text = when {
             openVpnActive && openVpnState == MatrixVpnService.STATE_DISCONNECTING -> "VPN  •  ОТКЛЮЧЕНИЕ…"
@@ -597,7 +612,11 @@ class MainActivity : Activity() {
     }
 
         private fun onWarpModeClick() {
-        if (engineSwitchInProgress || wireGuardStartupInProgress || autoRecoveryInProgress) return
+        if (emergencyStopInProgress) return
+        if (engineSwitchInProgress || wireGuardStartupInProgress || autoRecoveryInProgress) {
+            emergencyStopAiAndVpn()
+            return
+        }
         if (isOpenVpnActive()) {
             showError("VPN уже активен", "Сначала отключите OpenVPN 3, затем включите WARP.")
             return
@@ -613,7 +632,11 @@ class MainActivity : Activity() {
     }
 
         private fun onVpnModeClick() {
-        if (engineSwitchInProgress || wireGuardStartupInProgress || autoRecoveryInProgress) return
+        if (emergencyStopInProgress) return
+        if (engineSwitchInProgress || wireGuardStartupInProgress || autoRecoveryInProgress) {
+            emergencyStopAiAndVpn()
+            return
+        }
         if (isOpenVpnActive()) {
             connectOrDisconnect()
             return
@@ -895,26 +918,44 @@ class MainActivity : Activity() {
     }
 
     private fun emergencyStopAiAndVpn() {
+        if (emergencyStopInProgress) return
+        emergencyStopInProgress = true
         pendingGarlicProfiles = null
         pendingGarlicMode = null
         pendingGarlicSelectionToken = 0L
+        pendingGarlicPermissionToken = null
+        pendingRecoveryReason = null
+        pendingRecoveryExcludedId = null
+        pendingRecoveryPreferredIds = emptyList()
+        pendingRecoveryGarlicToken = null
+        pendingOpenVpnStart = false
         garlicRunToken = garlicProfileSelector.emergencyStop()
         qualityHandler.removeCallbacks(qualityMonitorRunnable)
         manualDisconnectInProgress = true
         engineSwitchInProgress = true
+        autoRecoveryInProgress = false
         connectButton.isEnabled = false
         warpModeButton.isEnabled = false
         emergencyStopButton.isEnabled = false
         emergencyStopButton.text = "ОСТАНОВКА AI + VPN…"
         garlicStatus.text = "MATRIX AI • аварийная остановка активирована"
         status.text = "Останавливаю оба VPN-движка…"
-        runCatching { MatrixVpnService.stop(this) }
+        refreshModeButtons()
         Thread {
-            val openStopped = stopOpenVpnAndWait(12_000L)
-            val wireStopped = stopWireGuardAndWait(7_000L)
+            var openStopped = false
+            var wireStopped = false
+            try {
+                openStopped = stopOpenVpnAndWait(12_000L)
+                wireStopped = stopWireGuardAndWait(7_000L)
+            } catch (_: Exception) {
+                // Keep the UI responsive and report that the engine did not confirm shutdown.
+            }
             runOnUiThread {
                 manualDisconnectInProgress = false
                 engineSwitchInProgress = false
+                wireGuardStartupInProgress = false
+                autoRecoveryInProgress = false
+                emergencyStopInProgress = false
                 openVpnState = MatrixVpnService.currentState(this)
                 openVpnRunning = isOpenVpnActive()
                 tunnelUp = isWireGuardActive()
@@ -923,9 +964,7 @@ class MainActivity : Activity() {
                 connectButton.isEnabled = true
                 warpModeButton.isEnabled = true
                 if (openStopped && wireStopped && !openVpnRunning && !tunnelUp) {
-                    openVpnProfileText = null
-                    wireGuardConfig = null
-                    status.text = "VPN отключён. Автопилот заблокирован до нового нажатия режима."
+                    status.text = "VPN отключён. Выбранный профиль сохранён; можно подключить снова."
                     garlicStatus.text = "MATRIX AI • ОСТАНОВЛЕН • ручной запуск разрешён"
                 } else {
                     status.text = "Не удалось подтвердить отключение обоих VPN-движков."
@@ -962,9 +1001,10 @@ class MainActivity : Activity() {
         if (engineSwitchInProgress || autoRecoveryInProgress) return
         engineSwitchInProgress = true
         manualDisconnectInProgress = false
-        connectButton.isEnabled = false
-        warpModeButton.isEnabled = false
-        status.text = "Подготавливаю выбранный режим…\nОтключаю предыдущий VPN-движок."
+        connectButton.isEnabled = true
+        warpModeButton.isEnabled = true
+        status.text = "Подготавливаю выбранный режим…\nОтключаю предыдущий VPN-движок. Нажмите кнопку режима ещё раз, чтобы отменить."
+        refreshModeButtons()
 
         Thread {
             val openVpnStopped = stopOpenVpnAndWait(12_000L)
@@ -1079,7 +1119,8 @@ class MainActivity : Activity() {
         try {
             pendingOpenVpnStart = false
             status.text = "Запуск встроенного OpenVPN 3…\nСервер: $activeProfileName"
-            connectButton.isEnabled = false
+            connectButton.isEnabled = true
+            warpModeButton.isEnabled = true
             MatrixVpnService.start(this, profile, username, password)
             if (!garlicProfileSelector.isActive(token)) {
                 MatrixVpnService.stop(this)
@@ -1825,7 +1866,11 @@ class MainActivity : Activity() {
     }
 
     private fun connectOrDisconnect() {
-        if (engineSwitchInProgress || autoRecoveryInProgress) return
+        if (emergencyStopInProgress) return
+        if (engineSwitchInProgress || wireGuardStartupInProgress || autoRecoveryInProgress) {
+            emergencyStopAiAndVpn()
+            return
+        }
         if (isOpenVpnActive() || isWireGuardActive()) {
             emergencyStopAiAndVpn()
             return
@@ -1845,127 +1890,97 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun finishCancelledWireGuardStartup() {
+        runOnUiThread {
+            wireGuardStartupInProgress = false
+            if (!emergencyStopInProgress && !autoRecoveryInProgress) {
+                engineSwitchInProgress = false
+                connectButton.isEnabled = true
+                warpModeButton.isEnabled = true
+                refreshModeButtons()
+            }
+        }
+    }
+
     private fun startWireGuardTunnel(token: Long) {
-        if (!garlicProfileSelector.isActive(token)) return
+        if (!garlicProfileSelector.isActive(token)) {
+            finishCancelledWireGuardStartup()
+            return
+        }
         val config = wireGuardConfig ?: run {
+            wireGuardStartupInProgress = false
             engineSwitchInProgress = false
             warpModeButton.isEnabled = true
             connectButton.isEnabled = true
+            refreshModeButtons()
             return
         }
         manualDisconnectInProgress = false
         wireGuardStartupInProgress = true
         val startingProfileId = activeProfileId
         val startingProfileName = activeProfileName
-        val startingProvider = activeProfileProvider
-        status.text = "Запуск VPN-туннеля: $startingProfileName…"
-        connectButton.isEnabled = false
+        status.text = "Запуск VPN-туннеля: " + startingProfileName + "…"
+        connectButton.isEnabled = true
+        warpModeButton.isEnabled = true
+        refreshModeButtons()
         Thread {
             var finalText = ""
             var connected = false
             try {
-                if (!garlicProfileSelector.isActive(token)) return@Thread
+                if (!garlicProfileSelector.isActive(token)) {
+                    finishCancelledWireGuardStartup()
+                    return@Thread
+                }
                 wireGuardBackend.setState(matrixTunnel, State.UP, config)
                 if (!garlicProfileSelector.isActive(token)) {
                     wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
+                    finishCancelledWireGuardStartup()
                     return@Thread
                 }
-                var probeStartedAt = SystemClock.elapsedRealtime()
-                var probe = TunnelConnectivityProbe.checkAfterStartup()
-                var latency = (SystemClock.elapsedRealtime() - probeStartedAt).coerceAtLeast(1L)
-                if (startingProfileId != null) NodeHealthStore.record(this, startingProfileId, probe.reachable, latency)
+                val probeStartedAt = SystemClock.elapsedRealtime()
+                val probe = TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 2, retryDelayMs = 600L)
+                val latency = (SystemClock.elapsedRealtime() - probeStartedAt).coerceAtLeast(1L)
+                if (startingProfileId != null) {
+                    NodeHealthStore.record(this, startingProfileId, probe.reachable, latency)
+                }
                 if (!garlicProfileSelector.isActive(token)) {
                     wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
+                    finishCancelledWireGuardStartup()
                     return@Thread
                 }
 
-                if (probe.reachable) {
-                    connected = true
-                    finalText = "Подключено: $startingProfileName\n${probe.message}\nОценка основана на HTTPS-доступе через туннель; peer-handshake отдельно не подтверждён."
-                } else if (isMatrixLockdownEnabled()) {
-                    val backups = SecureProfileVault.list(this)
-                        .filter {
-                            it.id != startingProfileId &&
-                                (if (startingProvider.equals("WARP", true)) it.provider.equals("WARP", true) else !it.provider.equals("WARP", true)) &&
-                                it.format in setOf("WIREGUARD", "AMNEZIAWG")
-                        }
-                        .sortedByDescending { NodeHealthStore.score(this, it.id) }
-                    val attempts = mutableListOf<String>()
-                    for (backup in backups) {
-                        if (!garlicProfileSelector.isActive(token)) {
-                            wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
-                            break
-                        }
-                        try {
-                            val text = SecureProfileVault.load(this, backup.id) ?: continue
-                            val backupConfig = Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
-                            wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
-                            wireGuardBackend.setState(matrixTunnel, State.UP, backupConfig)
-                            probeStartedAt = SystemClock.elapsedRealtime()
-                            probe = TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 3)
-                            latency = (SystemClock.elapsedRealtime() - probeStartedAt).coerceAtLeast(1L)
-                            NodeHealthStore.record(this, backup.id, probe.reachable, latency)
-                            if (!garlicProfileSelector.isActive(token)) {
-                                wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
-                                connected = false
-                                break
-                            }
-                            attempts.add(backup.name)
-                            if (probe.reachable) {
-                                activeProfileId = backup.id
-                                activeProfileName = backup.name
-                                activeProfileProvider = backup.provider
-                                SecureProfileVault.setActive(this, backup.id)
-                                wireGuardConfig = backupConfig
-                                connected = true
-                                finalText = "Резервное переключение выполнено\nАктивный профиль: ${backup.name}\n${probe.message}\nРезультат подтверждён HTTPS-проверкой; peer-handshake отдельно не подтверждён."
-                                break
-                            }
-                            wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
-                        } catch (_: Exception) {
-                            attempts.add("${backup.name} (ошибка запуска)")
-                            try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
-                        }
-                    }
-                    if (!connected) {
-                        try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
-                        finalText = "Основной профиль и резервные профили не прошли проверку.\nПроверено резервных профилей: ${attempts.size}.\nСистемная блокировка Android остаётся включённой."
-                    }
+                // State.UP means the selected tunnel engine accepted the profile. A failed
+                // HTTPS probe is not proof of a failed WireGuard handshake: the probe host,
+                // DNS or the mobile carrier may be blocking the test. Keep the requested
+                // tunnel active and let the periodic multi-host monitor decide later.
+                connected = true
+                finalText = if (probe.reachable) {
+                    "Подключено: " + startingProfileName + "\n" + probe.message + "\nПроверка внешнего HTTPS успешна; криптографическое рукопожатие peer отдельно не подтверждено."
                 } else {
-                    connected = true
-                    finalText = "Туннель запущен, но HTTPS-проверка не пройдена.\n${probe.message}\nАвтопереключение не запускалось: включите Android Always-on VPN и «Блокировать подключения без VPN»."
+                    "Туннель запущен: " + startingProfileName + "\nВнешний доступ пока не подтверждён. Профиль оставлен включённым — единичная ошибка проверки не отключает VPN. Проверьте сеть или выберите другой узел.\n" + probe.message
                 }
             } catch (e: Exception) {
-                finalText = "Ошибка запуска VPN: ${e.message ?: e.javaClass.simpleName}"
+                finalText = "Ошибка запуска VPN: " + (e.message ?: e.javaClass.simpleName)
                 try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
             }
             if (!garlicProfileSelector.isActive(token)) {
                 try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
+                finishCancelledWireGuardStartup()
                 return@Thread
             }
             runOnUiThread {
-                if (!garlicProfileSelector.isActive(token)) return@runOnUiThread
                 wireGuardStartupInProgress = false
                 engineSwitchInProgress = false
                 warpModeButton.isEnabled = true
-                status.text = finalText
                 connectButton.isEnabled = true
-                connectButton.text = if (connected && tunnelUp) "Отключить VPN" else "Подключить VPN"
-                if (!connected && finalText.startsWith("Ошибка")) showError("Не удалось подключить VPN", finalText)
-                if (!connected && isMatrixLockdownEnabled() && !autoRecoveryInProgress) {
+                status.text = finalText
+                refreshModeButtons()
+                if (!connected && finalText.startsWith("Ошибка") && isMatrixLockdownEnabled()) {
                     startCrossEngineRecovery(startingProfileId, finalText)
                 }
             }
         }.start()
     }
-
-
-
-    /**
-     * Saves a bounded VPN Gate candidate set and runs a one-tap sequential attempt
-     * under Android lockdown. After the volunteer relay queue is exhausted,
-     * previously saved WARP/WireGuard profiles remain eligible as a fallback.
-     */
 
     private fun prepareVpnGateAutoQueue(servers: List<VpnGateServer>) {
         beginGarlicAutopilotSession()
@@ -2114,8 +2129,10 @@ class MainActivity : Activity() {
 
         autoRecoveryInProgress = true
         qualityHandler.removeCallbacks(qualityMonitorRunnable)
-        connectButton.isEnabled = false
-        status.text = "$reason\nЗапускаю безопасное переключение между VPN-движками…"
+        connectButton.isEnabled = true
+        warpModeButton.isEnabled = true
+        status.text = "$reason\nЗапускаю безопасное переключение. Нажмите кнопку режима, чтобы отменить."
+        refreshModeButtons()
 
         val preferredOrder = preferredProfileIds.withIndex().associate { it.value to it.index }
         // WARP and the ordinary VPN mode are separate products in the UI; recovery must never cross between them.
@@ -2130,6 +2147,15 @@ class MainActivity : Activity() {
                     .thenByDescending { it.createdAt }
             )
             .take(MAX_CROSS_ENGINE_CANDIDATES)
+
+        if (candidates.isEmpty()) {
+            autoRecoveryInProgress = false
+            qualityTracker.reset()
+            status.text = "$reason\nВ пуле нет другого сохранённого профиля этого режима. Текущий туннель оставлен включённым."
+            refreshModeButtons()
+            scheduleQualityMonitor(QUALITY_INTERVAL_MS)
+            return
+        }
 
         if (!garlicRankingComplete && garlicProfileSelector.isReady &&
             garlicProfileSelector.isActive(garlicRunToken) && candidates.size > 1) {
