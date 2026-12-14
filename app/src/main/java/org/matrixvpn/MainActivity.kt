@@ -304,6 +304,7 @@ class MainActivity : Activity() {
             setPadding(8, 8, 8, 12)
         }
         val modeHeading = sectionHeading("РЕЖИМ ПОДКЛЮЧЕНИЯ")
+        val aiHeading = sectionHeading("ОТДЕЛЬНОЕ УПРАВЛЕНИЕ MATRIX AI")
         warpModeButton = Button(this).apply {
             text = "WARP  •  ВКЛЮЧИТЬ"
             isAllCaps = false
@@ -385,6 +386,9 @@ class MainActivity : Activity() {
             addView(modeHeading)
             addView(warpModeButton, menuButtonParams())
             addView(connectButton, menuButtonParams())
+            addView(aiHeading)
+            addView(garlicStatus, menuButtonParams())
+            addView(aiPowerButton, menuButtonParams())
         }
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -399,8 +403,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 14, 14, 14)
             background = glassSurface(Color.argb(30, 130, 205, 175), Color.argb(78, 135, 175, 145), 26f)
-            addView(garlicStatus, menuButtonParams())
-            addView(aiPowerButton, menuButtonParams())
             addView(pasteButton, menuButtonParams())
             addView(importButton, menuButtonParams())
             addView(findVpnButton, menuButtonParams())
