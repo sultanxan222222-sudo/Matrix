@@ -132,6 +132,7 @@ class MainActivity : Activity() {
     @Volatile private var manualDisconnectInProgress = false
     @Volatile private var emergencyStopInProgress = false
     @Volatile private var wireGuardStartupInProgress = false
+    @Volatile private var wireGuardStartupToken = 0L
     @Volatile private var engineSwitchInProgress = false
     private lateinit var garlicStatus: TextView
     private lateinit var emergencyStopButton: Button
@@ -954,6 +955,7 @@ class MainActivity : Activity() {
                 manualDisconnectInProgress = false
                 engineSwitchInProgress = false
                 wireGuardStartupInProgress = false
+                wireGuardStartupToken = 0L
                 autoRecoveryInProgress = false
                 emergencyStopInProgress = false
                 openVpnState = MatrixVpnService.currentState(this)
@@ -1010,8 +1012,8 @@ class MainActivity : Activity() {
             val openVpnStopped = stopOpenVpnAndWait(12_000L)
             val wireGuardStopped = openVpnStopped && stopWireGuardAndWait(5_000L)
             if (!garlicProfileSelector.isActive(token)) {
-                stopOpenVpnAndWait()
-                stopWireGuardAndWait()
+                // A cancelled start belongs to the stop worker; do not let an old
+                // worker stop a new profile after the user has already started it.
                 return@Thread
             }
             runOnUiThread {
@@ -1967,10 +1969,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun finishCancelledWireGuardStartup() {
+    private fun finishCancelledWireGuardStartup(token: Long) {
         runOnUiThread {
+            if (wireGuardStartupToken != token) return@runOnUiThread
             wireGuardStartupInProgress = false
-            if (!emergencyStopInProgress && !autoRecoveryInProgress) {
+            wireGuardStartupToken = 0L
+            if (!emergencyStopInProgress && !autoRecoveryInProgress &&
+                garlicProfileSelector.isActive(token)) {
                 engineSwitchInProgress = false
                 connectButton.isEnabled = true
                 warpModeButton.isEnabled = true
@@ -1980,12 +1985,10 @@ class MainActivity : Activity() {
     }
 
     private fun startWireGuardTunnel(token: Long) {
-        if (!garlicProfileSelector.isActive(token)) {
-            finishCancelledWireGuardStartup()
-            return
-        }
+        if (!garlicProfileSelector.isActive(token)) return
         val config = wireGuardConfig ?: run {
             wireGuardStartupInProgress = false
+            wireGuardStartupToken = 0L
             engineSwitchInProgress = false
             warpModeButton.isEnabled = true
             connectButton.isEnabled = true
@@ -1994,6 +1997,7 @@ class MainActivity : Activity() {
         }
         manualDisconnectInProgress = false
         wireGuardStartupInProgress = true
+        wireGuardStartupToken = token
         val startingProfileId = activeProfileId
         val startingProfileName = activeProfileName
         status.text = "Запуск VPN-туннеля: " + startingProfileName + "…"
@@ -2005,13 +2009,14 @@ class MainActivity : Activity() {
             var connected = false
             try {
                 if (!garlicProfileSelector.isActive(token)) {
-                    finishCancelledWireGuardStartup()
+                    finishCancelledWireGuardStartup(token)
                     return@Thread
                 }
                 wireGuardBackend.setState(matrixTunnel, State.UP, config)
                 if (!garlicProfileSelector.isActive(token)) {
-                    wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
-                    finishCancelledWireGuardStartup()
+                    // The stop worker owns shutdown now. A stale startup worker must not
+                    // issue DOWN later and accidentally tear down a newly selected profile.
+                    finishCancelledWireGuardStartup(token)
                     return@Thread
                 }
                 val probeStartedAt = SystemClock.elapsedRealtime()
@@ -2021,15 +2026,13 @@ class MainActivity : Activity() {
                     NodeHealthStore.record(this, startingProfileId, probe.reachable, latency)
                 }
                 if (!garlicProfileSelector.isActive(token)) {
-                    wireGuardBackend.setState(matrixTunnel, State.DOWN, null)
-                    finishCancelledWireGuardStartup()
+                    finishCancelledWireGuardStartup(token)
                     return@Thread
                 }
 
                 // State.UP means the selected tunnel engine accepted the profile. A failed
-                // HTTPS probe is not proof of a failed WireGuard handshake: the probe host,
-                // DNS or the mobile carrier may be blocking the test. Keep the requested
-                // tunnel active and let the periodic multi-host monitor decide later.
+                // HTTPS probe is not proof that the peer failed. Keep the requested tunnel
+                // active and let the periodic monitor evaluate it independently.
                 connected = true
                 finalText = if (probe.reachable) {
                     "Подключено: " + startingProfileName + "\n" + probe.message + "\nПроверка внешнего HTTPS успешна; криптографическое рукопожатие peer отдельно не подтверждено."
@@ -2038,15 +2041,19 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 finalText = "Ошибка запуска VPN: " + (e.message ?: e.javaClass.simpleName)
-                try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
+                // Never let an obsolete worker turn off a later user session.
+                if (garlicProfileSelector.isActive(token)) {
+                    try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
+                }
             }
             if (!garlicProfileSelector.isActive(token)) {
-                try { wireGuardBackend.setState(matrixTunnel, State.DOWN, null) } catch (_: Exception) { }
-                finishCancelledWireGuardStartup()
+                finishCancelledWireGuardStartup(token)
                 return@Thread
             }
             runOnUiThread {
+                if (wireGuardStartupToken != token || !garlicProfileSelector.isActive(token)) return@runOnUiThread
                 wireGuardStartupInProgress = false
+                wireGuardStartupToken = 0L
                 engineSwitchInProgress = false
                 warpModeButton.isEnabled = true
                 connectButton.isEnabled = true
@@ -2302,8 +2309,7 @@ class MainActivity : Activity() {
                                 val latency = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
                                 NodeHealthStore.record(this, candidate.id, probe.reachable, latency)
                                 if (!garlicProfileSelector.isActive(recoveryToken)) {
-                                    attempts.add("Аварийная остановка нажата во время проверки WireGuard; завершаю остановку.")
-                                    stopWireGuardAndWait()
+                                    attempts.add("Автоматическое восстановление отменено пользователем.")
                                     break
                                 }
                                 attempts.add("${candidate.name} • AmneziaWG/WireGuard")
@@ -2330,9 +2336,7 @@ class MainActivity : Activity() {
                                 MatrixVpnService.start(this, raw, user, pass)
                                 val connected = waitForOpenVpnConnected(45_000L)
                                 if (!garlicProfileSelector.isActive(recoveryToken)) {
-                                    attempts.add("Аварийная остановка нажата во время запуска OpenVPN; завершаю остановку.")
-                                    stopOpenVpnAndWait()
-                                    stopWireGuardAndWait()
+                                    attempts.add("Автоматическое восстановление отменено пользователем.")
                                     break
                                 }
                                 if (connected) {
@@ -2359,9 +2363,10 @@ class MainActivity : Activity() {
                         }
                     } catch (error: Exception) {
                         attempts.add("${candidate.name} • ошибка: ${error.message ?: error.javaClass.simpleName}")
-                        val openVpnStopped = stopOpenVpnAndWait()
-                        val wireGuardStopped = stopWireGuardAndWait()
-                        if (!openVpnStopped || !wireGuardStopped) {
+                        val stillOwner = garlicProfileSelector.isActive(recoveryToken)
+                        val openVpnStopped = !stillOwner || stopOpenVpnAndWait()
+                        val wireGuardStopped = !stillOwner || stopWireGuardAndWait()
+                        if (stillOwner && (!openVpnStopped || !wireGuardStopped)) {
                             attempts.add("Активный VPN-движок не подтвердил остановку; дальнейшее переключение прекращено.")
                             break
                         }
@@ -2371,29 +2376,25 @@ class MainActivity : Activity() {
                 attempts.add("Ошибка восстановления: ${error.message ?: error.javaClass.simpleName}")
             }
 
-            if (!garlicProfileSelector.isActive(recoveryToken)) {
-                // A stop can arrive while a backend connect/probe is already in flight.
-                // Reassert DOWN after that operation returns and discard its candidate.
-                stopOpenVpnAndWait()
-                stopWireGuardAndWait()
+            val stillRecoveryOwner = garlicProfileSelector.isActive(recoveryToken) &&
+                garlicRunToken == recoveryToken
+            if (!stillRecoveryOwner) {
+                // The emergency-stop worker is responsible for both engines. An obsolete
+                // recovery worker must never issue a late DOWN against a newer session.
                 selectedProfile = null
                 selectedRaw = null
                 selectedConfig = null
                 selectedEngine = ""
             }
-            val recovered = selectedProfile != null
-            if (!recovered) {
+            val recovered = stillRecoveryOwner && selectedProfile != null
+            if (!recovered && stillRecoveryOwner) {
                 stopOpenVpnAndWait()
                 stopWireGuardAndWait()
             }
             runOnUiThread {
+                if (!garlicProfileSelector.isActive(recoveryToken) || garlicRunToken != recoveryToken) return@runOnUiThread
                 autoRecoveryInProgress = false
                 connectButton.isEnabled = true
-                if (!garlicProfileSelector.isActive(recoveryToken)) {
-                    status.text = "AI и VPN остановлены пользователем."
-                    refreshModeButtons()
-                    return@runOnUiThread
-                }
                 if (recovered) {
                     val chosen = selectedProfile!!
                     activeProfileId = chosen.id
