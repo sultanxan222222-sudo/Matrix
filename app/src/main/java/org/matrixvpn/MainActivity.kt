@@ -1421,12 +1421,23 @@ class MainActivity : Activity() {
     }
 
     private fun fetchVpnGateCatalog(): Pair<List<VpnGateServer>, String> {
-        // Prefer the independently mirrored, hash-verified snapshot. Fall back to the official
-        // CSV API if GitHub/CDN endpoints are unavailable on the user's mobile network.
+        // This live index contributes freshness/priority only. Its CSV config field is
+        // a short remote stub, not a complete OpenVPN profile, so connection profiles
+        // still come from the verified snapshot or the official VPN Gate API.
+        val liveMirrorIps = try {
+            fetchVpnGateLiveMirrorIps()
+        } catch (_: Exception) {
+            emptySet()
+        }
+
         val mirrorFailure: Exception
         try {
             val mirror = fetchVpnGateMirror()
-            return Pair(mirror.first, "проверенное зеркало VPN Gate • " + mirror.second)
+            val ordered = prioritizeVpnGateServers(mirror.first, liveMirrorIps)
+            val matches = ordered.count { it.ip in liveMirrorIps }
+            val liveLabel = if (liveMirrorIps.isEmpty()) "" else
+                " • live-зеркало: " + matches + " совпадений"
+            return Pair(ordered, "проверенное зеркало VPN Gate • " + mirror.second + liveLabel)
         } catch (error: Exception) {
             mirrorFailure = error
         }
@@ -1470,15 +1481,76 @@ class MainActivity : Activity() {
                 else VpnGateServer(host, ip, country, ping, speed, sessions, score, config)
             }.distinctBy { it.host + "|" + it.ip }
                 .sortedWith(compareByDescending<VpnGateServer> { it.score }
-                    .thenBy { if (it.ping < 0) Long.MAX_VALUE else it.ping }).take(30)
+                    .thenBy { if (it.ping < 0) Long.MAX_VALUE else it.ping })
             require(servers.isNotEmpty()) { "Официальный каталог не содержит пригодных OpenVPN-конфигураций." }
-            return Pair(servers, "официальный VPN Gate API")
+            val ordered = prioritizeVpnGateServers(servers, liveMirrorIps).take(30)
+            val matches = ordered.count { it.ip in liveMirrorIps }
+            val liveLabel = if (liveMirrorIps.isEmpty()) "" else
+                " + live-зеркало: " + matches + " совпадений"
+            return Pair(ordered, "официальный VPN Gate API" + liveLabel)
         } catch (officialFailure: Exception) {
             throw IllegalStateException(
                 "Зеркало VPN Gate: " + (mirrorFailure.message ?: "ошибка") +
                     "\nОфициальный API: " + (officialFailure.message ?: "ошибка")
             )
         }
+    }
+
+    private fun fetchVpnGateLiveMirrorIps(): Set<String> {
+        val urls = listOf(
+            "https://cdn.jsdelivr.net/gh/svg8bit/vpngate-pool@main/servers.csv",
+            "https://raw.githubusercontent.com/svg8bit/vpngate-pool/main/servers.csv"
+        )
+        var lastFailure: Exception? = null
+        for (url in urls) {
+            try {
+                val bytes = readHttpsBytes(url, 4 * 1024 * 1024, 4_500, 6_500)
+                val lines = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+                    .lineSequence().map { it.trimEnd('\r') }
+                    .filter { it.isNotBlank() && it.trim() != "*" }.toList()
+                require(lines.size in 3..5002) { "Live-зеркало VPN Gate пустое или имеет недопустимый размер." }
+                val headerIndex = lines.indexOfFirst {
+                    it.trimStart('#').startsWith("HostName,", ignoreCase = true)
+                }
+                require(headerIndex >= 0) { "Live-зеркало VPN Gate не содержит заголовок CSV." }
+                val columns = parseCsvLine(lines[headerIndex].trimStart('#')).map { it.trim() }
+                val hostIndex = columns.indexOf("HostName")
+                val ipIndex = columns.indexOf("IP")
+                val lastAliveIndex = columns.indexOf("LastAlive")
+                require(hostIndex >= 0 && ipIndex >= 0 && lastAliveIndex >= 0) {
+                    "Live-зеркало не содержит поля HostName/IP/LastAlive."
+                }
+                val now = System.currentTimeMillis() / 1000L
+                val activeIps = lines.drop(headerIndex + 1).mapNotNull { line ->
+                    if (line.startsWith("#")) return@mapNotNull null
+                    val fields = parseCsvLine(line)
+                    if (fields.size <= maxOf(hostIndex, ipIndex, lastAliveIndex)) return@mapNotNull null
+                    val host = fields[hostIndex].trim()
+                    val ip = fields[ipIndex].trim()
+                    val lastAlive = fields[lastAliveIndex].trim().toLongOrNull() ?: 0L
+                    val ageSeconds = now - lastAlive
+                    if (host.matches(Regex("[A-Za-z0-9._-]{1,253}")) &&
+                        isValidIpv4(ip) && lastAlive > 0L && ageSeconds in -300L..1_800L) ip else null
+                }.toSet()
+                require(activeIps.isNotEmpty()) { "Live-зеркало не вернуло узлы с актуальным LastAlive." }
+                return activeIps
+            } catch (error: Exception) {
+                lastFailure = error
+            }
+        }
+        throw IllegalStateException("Дополнительное live-зеркало VPN Gate недоступно.", lastFailure)
+    }
+
+    private fun prioritizeVpnGateServers(
+        servers: List<VpnGateServer>,
+        liveIps: Set<String>
+    ): List<VpnGateServer> {
+        if (liveIps.isEmpty()) return servers
+        return servers.sortedWith(
+            compareBy<VpnGateServer> { if (it.ip in liveIps) 0 else 1 }
+                .thenByDescending { it.score }
+                .thenBy { if (it.ping < 0L) Long.MAX_VALUE else it.ping }
+        )
     }
 
     private fun fetchVpnGateMirror(): Pair<List<VpnGateServer>, String> {
@@ -1586,11 +1658,16 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun readHttpsBytes(url: String, maxBytes: Int): ByteArray {
+    private fun readHttpsBytes(
+        url: String,
+        maxBytes: Int,
+        connectTimeoutMs: Int = 15000,
+        readTimeoutMs: Int = 25000
+    ): ByteArray {
         val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 15000
-            readTimeout = 25000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "MATRIX-VPN-Android/0.6.2")
             setRequestProperty("Accept", "application/json,text/csv,text/plain,*/*")
