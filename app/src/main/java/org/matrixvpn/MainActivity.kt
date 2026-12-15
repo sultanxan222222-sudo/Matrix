@@ -153,6 +153,7 @@ class MainActivity : Activity() {
     private val garlicModelPackRequest = 4110
     @Volatile private var garlicRunToken = 0L
     @Volatile private var garlicInitializationInProgress = false
+    private val pendingGarlicInitCallbacks = mutableListOf<(Boolean) -> Unit>()
     private var pendingGarlicProfiles: List<org.matrixvpn.profile.SavedVpnProfile>? = null
     private var pendingGarlicMode: String? = null
     @Volatile private var pendingGarlicSelectionToken = 0L
@@ -410,6 +411,7 @@ class MainActivity : Activity() {
             addView(garlicStatus, menuButtonParams())
             addView(garlicActivityIndicator, menuButtonParams())
             addView(aiPowerButton, menuButtonParams())
+            addView(aiChatButton, menuButtonParams())
         }
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -429,7 +431,6 @@ class MainActivity : Activity() {
             addView(findVpnButton, menuButtonParams())
             addView(findWireGuardButton, menuButtonParams())
             addView(profilesButton, menuButtonParams())
-            addView(aiChatButton, menuButtonParams())
             addView(httpProxyButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
             // Restore the existing model-management and emergency-stop controls.
@@ -903,10 +904,10 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setPadding(12, 12, 12, 12)
             text = if (garlicChatHistory.isEmpty()) {
-                "MATRIX AI • Локальный чат\nЗадай вопрос о VPN, WARP, профилях или состоянии приложения. Я отвечаю на основе встроенной модели и доступного статуса."
+                "MATRIX AI • Локальный чат\\nЗадай вопрос о VPN, WARP, профилях или состоянии приложения. Сообщение будет отправлено автоматически после запуска модели."
             } else {
-                garlicChatHistory.joinToString("\n\n") { (role, message) ->
-                    (if (role == "user") "ТЫ" else "MATRIX AI") + ":\n" + message
+                garlicChatHistory.joinToString("\\n\\n") { (role, message) ->
+                    (if (role == "user") "ТЫ" else "MATRIX AI") + ":\\n" + message
                 }
             }
         }
@@ -944,34 +945,25 @@ class MainActivity : Activity() {
             .setView(content)
             .setNegativeButton("ЗАКРЫТЬ", null)
             .create()
-        send.setOnClickListener {
-            val message = input.text?.toString()?.trim().orEmpty()
-            if (message.isBlank()) return@setOnClickListener
-            if (message.length > 1000) {
-                transcript.append("\n\nMATRIX AI: Сообщение слишком длинное. Отправь до 1000 символов.")
-                return@setOnClickListener
-            }
-            if (!garlicProfileSelector.isReady) {
-                transcript.append("\n\nMATRIX AI: Модель ещё не готова. Запускаю загрузку. Дождись GARLIC ONLINE и отправь сообщение повторно.")
-                if (!garlicInitializationInProgress) initializeInstalledGarlicModel()
-                return@setOnClickListener
-            }
+
+        fun dispatchToModel(message: String) {
+            if (!dialog.isShowing || isFinishing || isDestroyed) return
             val context = buildAiContext()
-            val history = garlicChatHistory.takeLast(4).joinToString("\n") { (role, text) ->
+            val history = garlicChatHistory.takeLast(4).joinToString("\\n") { (role, text) ->
                 (if (role == "user") "Пользователь" else "MATRIX AI") + ": " + text.take(300)
             }
-            val prompt = "Контекст MATRIX VPN (снимок на момент вопроса): $context\n" +
-                "Краткая история диалога:\n$history\n\nСообщение пользователя: $message"
+            val prompt = "Контекст MATRIX VPN (снимок на момент вопроса): $context\\n" +
+                "Краткая история диалога:\\n$history\\n\\nСообщение пользователя: $message"
             garlicChatHistory.add("user" to message)
-            transcript.append("\n\nТЫ:\n$message\n\nMATRIX AI: думаю…")
+            transcript.append("\\n\\nТЫ:\\n$message\\n\\nMATRIX AI: думаю…")
             input.setText("")
             send.isEnabled = false
             send.text = "ДУМАЮ…"
             transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+            setGarlicWork(true, "ЧАТ")
             try {
-                setGarlicWork(true, "ЧАТ")
-            garlicProfileSelector.chat(prompt).whenComplete { answer, error ->
-                setGarlicWork(false)
+                garlicProfileSelector.chat(prompt).whenComplete { answer, error ->
+                    setGarlicWork(false)
                     runOnUiThread {
                         send.isEnabled = true
                         send.text = "ОТПРАВИТЬ"
@@ -979,18 +971,49 @@ class MainActivity : Activity() {
                             else "Ошибка локальной модели: ${error.cause?.message ?: error.message ?: "неизвестная ошибка"}"
                         val safeReply = reply.ifBlank { "Модель вернула пустой ответ. Проверь установку модели и попробуй снова." }
                         garlicChatHistory.add("assistant" to safeReply)
-                        transcript.append("\n$safeReply")
+                        transcript.append("\\n$safeReply")
                         transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
                     }
                 }
             } catch (error: Throwable) {
+                setGarlicWork(false)
                 send.isEnabled = true
                 send.text = "ОТПРАВИТЬ"
                 val visibleError = "Не удалось запустить локальный чат: ${error.message ?: error.javaClass.simpleName}"
                 garlicChatHistory.add("assistant" to visibleError)
-                transcript.append("\n\nMATRIX AI: $visibleError")
+                transcript.append("\\n\\nMATRIX AI: $visibleError")
                 transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
             }
+        }
+
+        send.setOnClickListener {
+            val message = input.text?.toString()?.trim().orEmpty()
+            if (message.isBlank()) return@setOnClickListener
+            if (message.length > 1000) {
+                transcript.append("\\n\\nMATRIX AI: Сообщение слишком длинное. Отправь до 1000 символов.")
+                return@setOnClickListener
+            }
+            if (!garlicProfileSelector.isReady) {
+                send.isEnabled = false
+                send.text = "ЗАПУСК GARLIC…"
+                transcript.append("\\n\\nMATRIX AI: Запускаю встроенную модель. Твоё сообщение сохранено и будет отправлено автоматически, повторять его не нужно.")
+                transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+                initializeInstalledGarlicModel { ready ->
+                    runOnUiThread {
+                        if (!dialog.isShowing) return@runOnUiThread
+                        if (ready && garlicProfileSelector.isReady) {
+                            dispatchToModel(message)
+                        } else {
+                            send.isEnabled = true
+                            send.text = "ПОВТОРИТЬ ЗАПУСК"
+                            transcript.append("\\n\\nMATRIX AI: Модель не запустилась. Посмотри причину в строке статуса MATRIX AI на главном экране.")
+                            transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+                        }
+                    }
+                }
+                return@setOnClickListener
+            }
+            dispatchToModel(message)
         }
         dialog.show()
     }
@@ -1088,7 +1111,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun initializeInstalledGarlicModel() {
+    private fun initializeInstalledGarlicModel(onComplete: ((Boolean) -> Unit)? = null) {
+        if (onComplete != null) pendingGarlicInitCallbacks.add(onComplete)
+        if (garlicInitializationInProgress) return
         // Garlic's complete Qwen3.5 model is bundled in the APK. The native
         // loader copies the verified build assets into app-private storage.
         val directory = File(filesDir, "models/garlic")
@@ -1101,6 +1126,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 garlicInitializationInProgress = false
                 if (isFinishing || isDestroyed) {
+                    val callbacks = pendingGarlicInitCallbacks.toList()
+                    pendingGarlicInitCallbacks.clear()
+                    callbacks.forEach { callback -> runCatching { callback(false) } }
                     pendingGarlicProfiles = null
                     pendingGarlicMode = null
                     pendingGarlicSelectionToken = 0L
@@ -1116,6 +1144,9 @@ class MainActivity : Activity() {
                     refreshAiPowerButton()
                     if (garlicProfileSelector.isActive(garlicRunToken)) analyzeCurrentProfilePool(garlicRunToken)
                     completePendingGarlicSelection(true)
+                    val callbacks = pendingGarlicInitCallbacks.toList()
+                    pendingGarlicInitCallbacks.clear()
+                    callbacks.forEach { callback -> runCatching { callback(true) } }
                 } else {
                     // Preserve the actual native/runtime failure instead of hiding every
                     // device incompatibility behind the same generic "unavailable" label.
@@ -1127,6 +1158,9 @@ class MainActivity : Activity() {
                     garlicStatus.text = "MATRIX AI • OFFLINE • " + detail.take(180)
                     refreshAiPowerButton()
                     completePendingGarlicSelection(false)
+                    val callbacks = pendingGarlicInitCallbacks.toList()
+                    pendingGarlicInitCallbacks.clear()
+                    callbacks.forEach { callback -> runCatching { callback(false) } }
                 }
             }
         }
