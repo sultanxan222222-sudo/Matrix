@@ -319,8 +319,8 @@ class MainActivity : Activity() {
             setOnClickListener { chooseVpnProfile() }
         }
         val findWireGuardButton = Button(this).apply {
-            text = "Получить новые WARP-профили"
-            setOnClickListener { fetchFreeWarpProfile() }
+            text = "AMNEZIA WARP • СОЗДАТЬ И ВКЛЮЧИТЬ"
+            setOnClickListener { fetchFreeWarpProfile(autoConnect = true) }
         }
         val profilesButton = Button(this).apply {
             text = "Мои профили • умный выбор"
@@ -360,8 +360,8 @@ class MainActivity : Activity() {
             setOnClickListener { emergencyStopAiAndVpn() }
         }
         val findVpnButton = Button(this).apply {
-            text = "Сеть добровольцев MATRIX"
-            setOnClickListener { searchVpnServices() }
+            text = "VPN ДОБРОВОЛЬЦЕВ • НАЙТИ И ВКЛЮЧИТЬ"
+            setOnClickListener { findAndConnectVolunteerVpn() }
         }
         val httpProxyButton = Button(this).apply {
             text = "HTTP CONNECT • TCP-прокси"
@@ -1499,7 +1499,7 @@ class MainActivity : Activity() {
     }
 
     /** Fetches a fresh free Cloudflare WARP-compatible WireGuard profile from the public generator API. */
-    private fun fetchFreeWarpProfile() {
+    private fun fetchFreeWarpProfile(autoConnect: Boolean = false) {
         val previousVaultProfile = SecureProfileVault.activeId(this)
         status.text = "Получаю мобильный пул WARP AWG 2.0 • CPS5…"
         connectButton.isEnabled = false
@@ -1627,7 +1627,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     status.text = "Получено WARP-профилей: ${savedProfiles.size}\nВыберите узел."
                     connectButton.isEnabled = wireGuardConfig != null
-                    showGeneratedWarpProfiles(savedProfiles)
+                    showGeneratedWarpProfiles(savedProfiles, autoConnect)
                 }
             } catch (e: Exception) {
                 SecureProfileVault.setActive(this, previousVaultProfile)
@@ -1642,39 +1642,45 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun showGeneratedWarpProfiles(profiles: List<org.matrixvpn.profile.SavedVpnProfile>) {
+    private fun showGeneratedWarpProfiles(profiles: List<org.matrixvpn.profile.SavedVpnProfile>, autoConnect: Boolean = false) {
         val labels = profiles.map { profile ->
             val text = SecureProfileVault.load(this, profile.id)
             val endpoint = if (text == null) "адрес не определён"
                 else VpnProfileInspector.inspect(text).endpointHints.firstOrNull() ?: "адрес не определён"
             "${profile.name}\n$endpoint\nДоступность и скорость проверяются после подключения"
         }.toTypedArray()
+        if (autoConnect) {
+            status.text = "WARP создан и сохранён. Подготавливаю подключение…"
+            activateGeneratedWarpProfile(profiles.first())
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("ПУЛ WARP • ВЫБОР УЗЛА")
             .setMessage("Профили подготовлены и проверены на формат. Реальная доступность и скорость проверяются после подключения.")
-            .setItems(labels) { _, which ->
-                val chosen = profiles[which]
-                try {
-                    val text = SecureProfileVault.load(this, chosen.id)
-                        ?: throw IllegalStateException("Не удалось расшифровать профиль.")
-                    wireGuardConfig = Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
-                    openVpnProfileText = null
-                    pendingOpenVpnStart = false
-                    activeProfileId = chosen.id
-                    activeProfileName = chosen.name
-                    activeProfileProvider = "WARP"
-                    SecureProfileVault.setActive(this, chosen.id)
-                    refreshModeButtons()
-                    warpModeButton.isEnabled = true
-                    connectButton.isEnabled = true
-                    status.text = "Выбран отдельный режим WARP\nУзел: ${chosen.name}\nЗапрашиваю разрешение Android…"
-                    requestSelectedProfileVpnPermission()
-                } catch (e: Exception) {
-                    showError("Не удалось выбрать WARP-профиль", e.message ?: "Выберите другой узел.")
-                }
-            }
+            .setItems(labels) { _, which -> activateGeneratedWarpProfile(profiles[which]) }
             .setNegativeButton("Позже", null)
             .show()
+    }
+
+    private fun activateGeneratedWarpProfile(chosen: org.matrixvpn.profile.SavedVpnProfile) {
+        try {
+            val text = SecureProfileVault.load(this, chosen.id)
+                ?: throw IllegalStateException("Не удалось расшифровать профиль.")
+            wireGuardConfig = Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
+            openVpnProfileText = null
+            pendingOpenVpnStart = false
+            activeProfileId = chosen.id
+            activeProfileName = chosen.name
+            activeProfileProvider = "WARP"
+            SecureProfileVault.setActive(this, chosen.id)
+            refreshModeButtons()
+            warpModeButton.isEnabled = true
+            connectButton.isEnabled = true
+            status.text = "Выбран отдельный режим WARP\nУзел: ${chosen.name}\nЗапрашиваю разрешение Android…"
+            requestSelectedProfileVpnPermission()
+        } catch (e: Exception) {
+            showError("Не удалось выбрать WARP-профиль", e.message ?: "Выберите другой узел.")
+        }
     }
 
     /**
@@ -1682,6 +1688,81 @@ class MainActivity : Activity() {
      * not WARP profiles. Selected profiles are validated, encrypted in MATRIX's profile
      * vault, and connected with the embedded OpenVPN 3 Core through MatrixVpnService.
      */
+
+    /**
+     * One-tap community VPN flow: refresh the volunteer directory, perform a transport
+     * precheck, then ask before connecting to an independently operated relay.
+     * A TCP precheck is not an OpenVPN handshake; the live tunnel + HTTPS probe remains
+     * the final test after Android VPN consent.
+     */
+    private fun findAndConnectVolunteerVpn() {
+        if (emergencyStopInProgress || vpnStopInProgress || autoRecoveryInProgress) {
+            showError("MATRIX занят", "Дождитесь завершения текущего переключения VPN.")
+            return
+        }
+        connectButton.isEnabled = false
+        status.text = "MATRIX • загружаю добровольческие VPN-узлы и проверяю доступность…"
+        val loading = AlertDialog.Builder(this)
+            .setTitle("СЕТЬ ДОБРОВОЛЬЦЕВ")
+            .setMessage("Обновляю каталог VPN Gate и проверяю доступность узлов. Это независимые серверы добровольцев.")
+            .setNegativeButton("Отмена", null)
+            .create()
+        loading.show()
+        Thread {
+            try {
+                val catalog = fetchVpnGateCatalog()
+                val rawServers = catalog.first
+                val probes = OpenVpnRouteScout(this).scout(
+                    rawServers.map { RelayProbeTarget("${it.ip}|${it.host}", it.openVpnConfigBase64) }
+                )
+                val probeById = probes.associateBy { it.id }
+                val candidate = rawServers.sortedBy { server ->
+                    when (probeById["${server.ip}|${server.host}"]?.status) {
+                        RelayProbeStatus.TCP_REACHABLE -> 0
+                        RelayProbeStatus.UDP_OR_UNKNOWN -> 1
+                        RelayProbeStatus.NO_PHYSICAL_NETWORK -> 2
+                        RelayProbeStatus.PROBE_ERROR -> 3
+                        RelayProbeStatus.TCP_UNREACHABLE -> 4
+                        null -> 2
+                    }
+                }.firstOrNull() ?: throw IllegalStateException("VPN Gate не вернул подходящих узлов.")
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    loading.dismiss()
+                    connectButton.isEnabled = true
+                    val probeStatus = probeById["${candidate.ip}|${candidate.host}"]?.status
+                    val transport = when (probeStatus) {
+                        RelayProbeStatus.TCP_REACHABLE -> "TCP-предпроверка пройдена"
+                        RelayProbeStatus.UDP_OR_UNKNOWN -> "UDP/транспорт пока не подтверждён"
+                        RelayProbeStatus.TCP_UNREACHABLE -> "TCP-предпроверка не пройдена"
+                        else -> "транспорт не удалось подтвердить"
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Найден узел добровольца")
+                        .setMessage(
+                            "${candidate.country} • ${candidate.host}\nIP: ${candidate.ip}\n${transport}\n\n" +
+                            "MATRIX загрузит профиль и попробует подключиться. Реальная работоспособность подтвердится только после запуска OpenVPN и проверки HTTPS. " +
+                            "Оператор добровольческого сервера может видеть метаданные трафика. Не используйте его для банковских операций и конфиденциальных данных."
+                        )
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("ЗАГРУЗИТЬ И ПОДКЛЮЧИТЬ") { _, _ ->
+                            status.text = "MATRIX • подключаюсь к добровольческому узлу ${candidate.host}…"
+                            connectVpnGateProfile(candidate)
+                        }
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    loading.dismiss()
+                    connectButton.isEnabled = true
+                    status.text = "Не удалось найти добровольческий VPN-узел."
+                    showError("Сеть добровольцев недоступна", error.message ?: "Каталог VPN Gate временно недоступен.")
+                }
+            }
+        }.start()
+    }
+
     private fun searchVpnServices() {
         status.text = "Поиск работающих добровольческих узлов MATRIX…"
         connectButton.isEnabled = false
