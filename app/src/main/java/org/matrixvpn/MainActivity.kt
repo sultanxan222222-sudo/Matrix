@@ -145,6 +145,7 @@ class MainActivity : Activity() {
     private lateinit var garlicActivityIndicator: TextView
     private var garlicWorkCount = 0
     private var garlicWorkLabel = ""
+    private var garlicDiagnosticDetail = "Проверка встроенной модели ещё не завершена."
     private var garlicWorkAnimator: ObjectAnimator? = null
     private lateinit var aiPowerButton: Button
     private val garlicChatHistory = mutableListOf<Pair<String, String>>()
@@ -344,7 +345,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(8, 8, 8, 8)
             setOnClickListener {
-                showError("MATRIX AI • диагностика", text?.toString() ?: "Статус AI пока недоступен.")
+                showError(
+                    "MATRIX AI • диагностика",
+                    (text?.toString() ?: "Статус AI пока недоступен.") + "\n\n" + garlicDiagnosticDetail
+                )
             }
         }
         garlicActivityIndicator = TextView(this).apply {
@@ -1141,6 +1145,7 @@ class MainActivity : Activity() {
                     } else {
                         "готов к запуску"
                     }
+                    garlicDiagnosticDetail = "Модель успешно прошла нативный запуск и проверку генерации. ABI устройства: " + result.deviceAbi
                     garlicStatus.text = "MATRIX AI • GARLIC ONLINE • $agentState • " + result.deviceAbi
                     refreshAiPowerButton()
                     if (garlicProfileSelector.isActive(garlicRunToken)) analyzeCurrentProfilePool(garlicRunToken)
@@ -1151,12 +1156,12 @@ class MainActivity : Activity() {
                 } else {
                     // Preserve the actual native/runtime failure instead of hiding every
                     // device incompatibility behind the same generic "unavailable" label.
-                    val detail = generateSequence(error) { it.cause }
-                        .mapNotNull { it.message?.takeIf(String::isNotBlank) }
-                        .lastOrNull()
-                        ?: error?.javaClass?.simpleName
-                        ?: "Неизвестная ошибка запуска Garlic."
-                    garlicStatus.text = "MATRIX AI • OFFLINE • " + detail.take(180)
+                    val causes = generateSequence(error) { it.cause }.toList()
+                    val detail = causes.joinToString("\n") { cause ->
+                        cause.javaClass.simpleName + (cause.message?.takeIf(String::isNotBlank)?.let { ": $it" } ?: "")
+                    }.ifBlank { "Неизвестная ошибка запуска Garlic." }
+                    garlicDiagnosticDetail = "Полная причина сбоя запуска модели:\n" + detail
+                    garlicStatus.text = "MATRIX AI • OFFLINE • нажмите для причины"
                     refreshAiPowerButton()
                     completePendingGarlicSelection(false)
                     val callbacks = pendingGarlicInitCallbacks.toList()
