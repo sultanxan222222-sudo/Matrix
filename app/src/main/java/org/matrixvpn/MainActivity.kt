@@ -1,6 +1,7 @@
 package org.matrixvpn
 
 import android.app.Activity
+import android.animation.ObjectAnimator
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.ClipboardManager
@@ -140,6 +141,10 @@ class MainActivity : Activity() {
     @Volatile private var wireGuardStartupToken = 0L
     @Volatile private var engineSwitchInProgress = false
     private lateinit var garlicStatus: TextView
+    private lateinit var garlicActivityIndicator: TextView
+    private var garlicWorkCount = 0
+    private var garlicWorkLabel = ""
+    private var garlicWorkAnimator: ObjectAnimator? = null
     private lateinit var aiPowerButton: Button
     private val garlicChatHistory = mutableListOf<Pair<String, String>>()
     private lateinit var emergencyStopButton: Button
@@ -340,6 +345,14 @@ class MainActivity : Activity() {
                 showError("MATRIX AI • диагностика", text?.toString() ?: "Статус AI пока недоступен.")
             }
         }
+        garlicActivityIndicator = TextView(this).apply {
+            text = "● GARLIC • ОЖИДАНИЕ"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(125, 135, 145))
+            setPadding(8, 4, 8, 8)
+            contentDescription = "Индикатор реальной активности модели Garlic"
+        }
         aiPowerButton = Button(this).apply {
             text = "MATRIX AI • ВКЛЮЧИТЬ"
             isAllCaps = false
@@ -395,6 +408,7 @@ class MainActivity : Activity() {
             addView(connectButton, menuButtonParams())
             addView(aiHeading)
             addView(garlicStatus, menuButtonParams())
+            addView(garlicActivityIndicator, menuButtonParams())
             addView(aiPowerButton, menuButtonParams())
         }
         val statusPanel = LinearLayout(this).apply {
@@ -561,6 +575,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         qualityHandler.removeCallbacks(qualityMonitorRunnable)
         MatrixWireGuardSession.detach(this)
+        garlicWorkAnimator?.cancel()
         garlicProfileSelector.close()
         super.onDestroy()
     }
@@ -772,6 +787,41 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setGarlicWork(active: Boolean, label: String = "") {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::garlicActivityIndicator.isInitialized) return@runOnUiThread
+            if (active) {
+                garlicWorkCount += 1
+                garlicWorkLabel = label
+            } else {
+                garlicWorkCount = (garlicWorkCount - 1).coerceAtLeast(0)
+            }
+            val working = garlicWorkCount > 0
+            garlicWorkAnimator?.cancel()
+            garlicWorkAnimator = null
+            garlicActivityIndicator.animate().cancel()
+            if (working) {
+                garlicActivityIndicator.text = "● GARLIC • РАБОТАЕТ: $garlicWorkLabel"
+                garlicActivityIndicator.setTextColor(Color.rgb(255, 65, 65))
+                garlicActivityIndicator.alpha = 1f
+                garlicWorkAnimator = ObjectAnimator.ofFloat(garlicActivityIndicator, "alpha", 1f, 0.22f).apply {
+                    duration = 520L
+                    repeatCount = ObjectAnimator.INFINITE
+                    repeatMode = ObjectAnimator.REVERSE
+                    start()
+                }
+            } else {
+                garlicActivityIndicator.text = if (garlicProfileSelector.isReady) {
+                    "● GARLIC • ОЖИДАНИЕ ЗАДАЧИ"
+                } else {
+                    "● GARLIC • OFFLINE / НЕ ГОТОВ"
+                }
+                garlicActivityIndicator.setTextColor(Color.rgb(125, 135, 145))
+                garlicActivityIndicator.alpha = 0.72f
+            }
+        }
+    }
+
     private fun refreshAiPowerButton() {
         if (!::aiPowerButton.isInitialized) return
         val active = garlicProfileSelector.isActive(garlicRunToken)
@@ -919,7 +969,9 @@ class MainActivity : Activity() {
             send.text = "ДУМАЮ…"
             transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
             try {
-                garlicProfileSelector.chat(prompt).whenComplete { answer, error ->
+                setGarlicWork(true, "ЧАТ")
+            garlicProfileSelector.chat(prompt).whenComplete { answer, error ->
+                setGarlicWork(false)
                     runOnUiThread {
                         send.isEnabled = true
                         send.text = "ОТПРАВИТЬ"
@@ -974,9 +1026,11 @@ class MainActivity : Activity() {
             garlicStatus.text = "MATRIX AI • выполняю стартовую диагностику…"
             refreshAiPowerButton()
             val context = buildAiContext()
+            setGarlicWork(true, "ДИАГНОСТИКА")
             garlicProfileSelector.chat(
                 "Пользователь нажал кнопку пробуждения MATRIX AI. Выполни стартовую диагностику приложения по этому контексту: $context. Скажи, что реально работает, чего не хватает для проверки VPN, и предложи следующий конкретный шаг. Не утверждай, что подключался к серверам."
             ).whenComplete { answer, error ->
+                setGarlicWork(false)
                 runOnUiThread {
                     if (!garlicProfileSelector.isActive(token)) return@runOnUiThread
                     val reply = if (error == null) answer else "Не удалось выполнить диагностику: ${error.cause?.message ?: error.message}"
@@ -988,6 +1042,7 @@ class MainActivity : Activity() {
             return
         }
         garlicStatus.text = "MATRIX AI • анализирую сохранённые профили и историю каналов…"
+        setGarlicWork(true, "АНАЛИЗ ПРОФИЛЕЙ")
         garlicProfileSelector.recommend(
             suppliedProfiles = profiles,
             tunnelActive = false,
@@ -995,6 +1050,7 @@ class MainActivity : Activity() {
             excludedProfileIds = emptySet(),
             token = token
         ).whenComplete { chosen, error ->
+            setGarlicWork(false)
             runOnUiThread {
                 if (!garlicProfileSelector.isActive(token)) return@runOnUiThread
                 garlicStatus.text = if (error == null && chosen != null) {
@@ -1039,7 +1095,9 @@ class MainActivity : Activity() {
         garlicInitializationInProgress = true
         garlicStatus.text = "MATRIX AI • загрузка встроенной модели Garlic…"
         refreshAiPowerButton()
+        setGarlicWork(true, "ЗАПУСК МОДЕЛИ")
         garlicProfileSelector.initialize(directory).whenComplete { result, error ->
+            setGarlicWork(false)
             runOnUiThread {
                 garlicInitializationInProgress = false
                 if (isFinishing || isDestroyed) {
@@ -1113,7 +1171,9 @@ class MainActivity : Activity() {
                     garlicStatus.text = "MATRIX AI • " + result.modelName + " проверена • запуск…"
                     garlicInitializationInProgress = true
                     refreshAiPowerButton()
+                    setGarlicWork(true, "ПРОВЕРКА МОДЕЛИ")
                     garlicProfileSelector.initialize(File(result.directory)).whenComplete { initialized, initError ->
+                        setGarlicWork(false)
                         runOnUiThread {
                             garlicInitializationInProgress = false
                             if (initError != null || initialized?.ready != true) {
@@ -1157,6 +1217,7 @@ class MainActivity : Activity() {
             return
         }
         garlicStatus.text = "MATRIX AI • Garlic оценивает " + profiles.size + " профилей режима " + mode + "…"
+        setGarlicWork(true, "ВЫБОР VPN-ПРОФИЛЯ")
         garlicProfileSelector.recommend(
             profiles,
             tunnelActive = false,
@@ -1164,6 +1225,7 @@ class MainActivity : Activity() {
             excludedProfileIds = emptySet(),
             token = token
         ).whenComplete { chosen, error ->
+            setGarlicWork(false)
             runOnUiThread {
                 if (!garlicProfileSelector.isActive(token)) return@runOnUiThread
                 if (error != null || chosen == null) {
