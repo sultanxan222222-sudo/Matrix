@@ -141,6 +141,7 @@ class MainActivity : Activity() {
     @Volatile private var engineSwitchInProgress = false
     private lateinit var garlicStatus: TextView
     private lateinit var aiPowerButton: Button
+    private val garlicChatHistory = mutableListOf<Pair<String, String>>()
     private lateinit var emergencyStopButton: Button
     private val garlicProfileSelector by lazy { GarlicProfileSelector(applicationContext) }
     private val garlicModelPackInstaller by lazy { GarlicModelPackInstaller(applicationContext) }
@@ -344,6 +345,11 @@ class MainActivity : Activity() {
             isAllCaps = false
             setOnClickListener { toggleGarlicAutopilot() }
         }
+        val aiChatButton = Button(this).apply {
+            text = "РАЗГОВОР С MATRIX AI"
+            isAllCaps = false
+            setOnClickListener { showAiChatDialog() }
+        }
         val installGarlicButton = Button(this).apply {
             text = "MATRIX AI • УСТАНОВИТЬ МОДЕЛЬ"
             setOnClickListener { chooseGarlicModelPack() }
@@ -390,6 +396,7 @@ class MainActivity : Activity() {
             addView(aiHeading)
             addView(garlicStatus, menuButtonParams())
             addView(aiPowerButton, menuButtonParams())
+            addView(aiChatButton, menuButtonParams())
         }
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -409,6 +416,7 @@ class MainActivity : Activity() {
             addView(findVpnButton, menuButtonParams())
             addView(findWireGuardButton, menuButtonParams())
             addView(profilesButton, menuButtonParams())
+            addView(aiChatButton, menuButtonParams())
             addView(httpProxyButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
         }
@@ -435,7 +443,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton, aiPowerButton).forEachIndexed { index, button ->
+        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
             button.background = glassSurface(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
                 Color.argb(92, 170, 205, 175), 20f
@@ -817,6 +825,107 @@ class MainActivity : Activity() {
         analyzeCurrentProfilePool(token)
     }
 
+    private fun buildAiContext(): String {
+        val profiles = runCatching { SecureProfileVault.list(this) }.getOrDefault(emptyList())
+        val tunnel = when {
+            isOpenVpnActive() -> "OpenVPN активен: $openVpnState"
+            isWireGuardActive() -> "WireGuard/AmneziaWG активен"
+            else -> "VPN-туннель не подключён"
+        }
+        return "Статус приложения: ${status.text}. Сеть: ${networkStatus.text}. " +
+            "Туннель: $tunnel. Профилей в защищённом хранилище: ${profiles.size}. " +
+            "Текущий профиль: $activeProfileName. Провайдер: $activeProfileProvider. " +
+            "Статус модели: ${garlicStatus.text}."
+    }
+
+    private fun showAiChatDialog() {
+        val density = resources.displayMetrics.density
+        val transcript = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(12, 12, 12, 12)
+            text = if (garlicChatHistory.isEmpty()) {
+                "MATRIX AI • Локальный чат\nЗадай вопрос о VPN, WARP, профилях или состоянии приложения. Я отвечаю на основе встроенной модели и доступного статуса."
+            } else {
+                garlicChatHistory.joinToString("\n\n") { (role, message) ->
+                    (if (role == "user") "ТЫ" else "MATRIX AI") + ":\n" + message
+                }
+            }
+        }
+        val transcriptScroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(transcript)
+        }
+        val input = EditText(this).apply {
+            hint = "Напиши сообщение MATRIX AI…"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setPadding(14, 12, 14, 12)
+            minLines = 2
+            maxLines = 4
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            background = glassSurface(Color.argb(65, 30, 65, 52), Color.argb(150, 125, 210, 170), 18f)
+        }
+        val send = Button(this).apply {
+            text = "ОТПРАВИТЬ"
+            isAllCaps = false
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
+            addView(transcriptScroll, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (300 * density).toInt(), 1f
+            ))
+            addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (8 * density).toInt()
+            })
+            addView(send, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("РАЗГОВОР С MATRIX AI")
+            .setView(content)
+            .setNegativeButton("ЗАКРЫТЬ", null)
+            .create()
+        send.setOnClickListener {
+            val message = input.text?.toString()?.trim().orEmpty()
+            if (message.isBlank()) return@setOnClickListener
+            if (message.length > 2000) {
+                transcript.append("\n\nMATRIX AI: Сообщение слишком длинное. Отправь до 2000 символов.")
+                return@setOnClickListener
+            }
+            if (!garlicProfileSelector.isReady) {
+                transcript.append("\n\nMATRIX AI: Модель ещё не готова. Запускаю загрузку. Дождись GARLIC ONLINE и отправь сообщение повторно.")
+                if (!garlicInitializationInProgress) initializeInstalledGarlicModel()
+                return@setOnClickListener
+            }
+            val context = buildAiContext()
+            val history = garlicChatHistory.takeLast(6).joinToString("\n") { (role, text) ->
+                (if (role == "user") "Пользователь" else "MATRIX AI") + ": " + text
+            }
+            val prompt = "Контекст MATRIX VPN (снимок на момент вопроса): $context\n" +
+                "Краткая история диалога:\n$history\n\nСообщение пользователя: $message"
+            garlicChatHistory.add("user" to message)
+            transcript.append("\n\nТЫ:\n$message\n\nMATRIX AI: думаю…")
+            input.setText("")
+            send.isEnabled = false
+            send.text = "ДУМАЮ…"
+            transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+            garlicProfileSelector.chat(prompt).whenComplete { answer, error ->
+                runOnUiThread {
+                    send.isEnabled = true
+                    send.text = "ОТПРАВИТЬ"
+                    val reply = if (error == null) answer?.trim().orEmpty()
+                        else "Ошибка локальной модели: ${error.cause?.message ?: error.message ?: "неизвестная ошибка"}"
+                    val safeReply = reply.ifBlank { "Модель вернула пустой ответ. Попробуй сформулировать вопрос иначе." }
+                    garlicChatHistory.add("assistant" to safeReply)
+                    transcript.append("\n$safeReply")
+                    transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun stopGarlicAutopilotOnly() {
         if (autoRecoveryInProgress) {
             pendingAiStopAfterRecovery = true
@@ -845,8 +954,20 @@ class MainActivity : Activity() {
         if (!garlicProfileSelector.isActive(token)) return
         val profiles = SecureProfileVault.list(this)
         if (profiles.isEmpty()) {
-            garlicStatus.text = "MATRIX AI • ONLINE • добавьте профиль — начну проверку узлов"
+            garlicStatus.text = "MATRIX AI • выполняю стартовую диагностику…"
             refreshAiPowerButton()
+            val context = buildAiContext()
+            garlicProfileSelector.chat(
+                "Пользователь нажал кнопку пробуждения MATRIX AI. Выполни стартовую диагностику приложения по этому контексту: $context. Скажи, что реально работает, чего не хватает для проверки VPN, и предложи следующий конкретный шаг. Не утверждай, что подключался к серверам."
+            ).whenComplete { answer, error ->
+                runOnUiThread {
+                    if (!garlicProfileSelector.isActive(token)) return@runOnUiThread
+                    val reply = if (error == null) answer else "Не удалось выполнить диагностику: ${error.cause?.message ?: error.message}"
+                    garlicStatus.text = "MATRIX AI • ONLINE • диагностика завершена"
+                    status.text = "MATRIX AI • РЕЗУЛЬТАТ ДИАГНОСТИКИ\n$reply"
+                    refreshAiPowerButton()
+                }
+            }
             return
         }
         garlicStatus.text = "MATRIX AI • анализирую сохранённые профили и историю каналов…"
