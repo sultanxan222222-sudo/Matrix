@@ -715,6 +715,8 @@ class MainActivity : Activity() {
                     activeProfileName = chosen.name
                     activeProfileProvider = chosen.provider
                     SecureProfileVault.setActive(this, chosen.id)
+                    refreshModeButtons()
+                    warpModeButton.isEnabled = true
                     connectButton.isEnabled = true
                     status.text = "$mode • выбран профиль: ${chosen.name}\nЗапрашиваю разрешение Android…"
                     requestSelectedProfileVpnPermission()
