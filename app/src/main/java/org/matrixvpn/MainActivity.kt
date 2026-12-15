@@ -2551,7 +2551,7 @@ class MainActivity : Activity() {
                 // Generate real traffic first: WireGuard starts its handshake only after
                 // an outbound packet. State.UP alone means only that the local TUN exists.
                 val firstProbeStartedAt = SystemClock.elapsedRealtime()
-                val firstProbe = TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 3, retryDelayMs = 1_000L)
+                TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 3, retryDelayMs = 1_000L)
                 val handshakeDeadline = SystemClock.elapsedRealtime() + 25_000L
                 var lastHandshake = 0L
                 while (SystemClock.elapsedRealtime() < handshakeDeadline) {
