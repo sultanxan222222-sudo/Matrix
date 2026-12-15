@@ -2586,6 +2586,7 @@ class MainActivity : Activity() {
                 TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 3, retryDelayMs = 1_000L)
                 val handshakeDeadline = SystemClock.elapsedRealtime() + 25_000L
                 var lastHandshake = 0L
+                var handshakeStatsUnavailable = false
                 while (SystemClock.elapsedRealtime() < handshakeDeadline) {
                     if (!isVpnOperationActive(token)) {
                         finishCancelledWireGuardStartup(token)
@@ -2593,18 +2594,23 @@ class MainActivity : Activity() {
                     }
                     lastHandshake = readWireGuardPeerHandshakeEpochSeconds()
                     if (lastHandshake > 0L) break
-                    if (lastHandshake == -3L) {
-                        throw IllegalStateException("WireGuard остановил туннель до первого peer-handshake.")
+                    // Some AmneziaWG Android builds expose no public statistics method.
+                    // A missing stats API is not proof of a failed peer handshake: verify
+                    // the tunnel with real HTTPS traffic below instead of tearing it down.
+                    if (lastHandshake == -1L) {
+                        handshakeStatsUnavailable = true
+                        break
                     }
                     Thread.sleep(1_000L)
                 }
-                if (lastHandshake <= 0L) {
-                    val detail = when (lastHandshake) {
-                        -1L -> "движок не смог прочитать время рукопожатия"
-                        -2L -> "движок вернул ошибку чтения состояния peer"
-                        else -> "сервер не ответил на рукопожатие за 25 секунд"
-                    }
-                    throw IllegalStateException("Peer-handshake не подтверждён: $detail. Профиль не будет показан как рабочий.")
+                if (lastHandshake == 0L) {
+                    throw IllegalStateException(
+                        "Сервер не ответил на peer-handshake за 25 секунд. " +
+                            "Проверьте адрес, порт, ключи и доступность сервера."
+                    )
+                }
+                if (lastHandshake < -1L) {
+                    throw IllegalStateException("Не удалось прочитать состояние peer: код $lastHandshake.")
                 }
                 if (!isVpnOperationActive(token)) {
                     finishCancelledWireGuardStartup(token)
@@ -2630,7 +2636,11 @@ class MainActivity : Activity() {
                 }
                 connected = true
                 finalText = "Подключено: " + startingProfileName +
-                    "\nPeer-handshake подтверждён." +
+                    (if (handshakeStatsUnavailable) {
+                        "\nСтатистика peer-handshake недоступна в этой версии AmneziaWG; реальный HTTPS-трафик подтверждён."
+                    } else {
+                        "\nPeer-handshake подтверждён."
+                    }) +
                     "\n" + probe.message
             } catch (e: Exception) {
                 finalText = "Ошибка запуска VPN: " + (e.message ?: e.javaClass.simpleName)
