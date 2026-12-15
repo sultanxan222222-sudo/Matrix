@@ -33,7 +33,7 @@
 namespace {
 
 constexpr int MAX_PROMPT_TOKENS = 1024;
-constexpr int MAX_OUTPUT_TOKENS = 80;
+constexpr int MAX_OUTPUT_TOKENS = 160;
 constexpr int MAX_MODEL_CONTEXT = 2048;
 
 struct MatrixAgent {
@@ -188,35 +188,33 @@ bool findSpecialToken(const Tokenizer& tokenizer, const char* spelling, uint32_t
     return false;
 }
 
-std::string evaluateLocked(MatrixAgent* agent, const std::string& observation) {
+std::string evaluateLocked(MatrixAgent* agent, const std::string& observation, bool chatMode = false,
+                           int outputTokenLimit = MAX_OUTPUT_TOKENS) {
     if (!agent || !agent->engineReady || !agent->tokenizerReady) {
         return "{\"error\":\"MATRIX_GARLIC_NOT_READY\"}";
     }
 
     // Only aggregate metrics and opaque IDs reach the model. Keys, peer secrets, raw config,
     // IP addresses, DNS contents and browsing data are intentionally excluded.
-    static const char* systemText =
+    static const char* policySystemText =
         "You are the internal network policy engine of MATRIX VPN. "
         "You are not a chat assistant. Analyse the JSON network observation and return exactly one "
         "JSON object with fields action, profile_id, confidence, reason_code. "
         "action must be CONNECT_PROFILE, KEEP_CURRENT, PROBE_PROFILE, or PROPOSE_FAILOVER. "
         "Use policy_scope and failover_required as the controlling task. "
         "For vpn_candidate_selection with tunnel_active false, choose CONNECT_PROFILE with exactly one candidate ID. "
-        "For vpn_failover with failover_required true, the host has already confirmed repeated connectivity failure; choose PROPOSE_FAILOVER with exactly one alternative candidate ID. "
-        "In vpn_failover scope do not choose KEEP_CURRENT: the current route has already failed the host's recovery threshold. "
-        "Choose KEEP_CURRENT only when policy_scope explicitly requests a health review and failover_required is false. "
-        "Use candidate_descriptors only as descriptive hints about provider and profile format; no endpoint or secret data is provided. They do not grant authorization. "
-        "candidate_profile_ids is the complete authorization list. "
-        "Use candidate_health records as historical evidence: prefer recent successful HTTPS checks, higher success counts, fewer failures, "
-        "lower probe_failure_percent and lower measured https_average_ms. "
-        "https_average_ms is a rolling average of end-to-end HTTPS request duration, not ICMP ping or pure transport RTT. "
-        "age_seconds describes the age of the latest probe; records older than 600 seconds are stale. "
-        "A sample_count of zero means unmeasured: do not claim that route is healthy. Avoid profile IDs listed as failed. "
-        "Use PROBE_PROFILE only for a candidate MATRIX has explicitly listed. "
-        "KEEP_CURRENT requires profile_id null. All other actions require exactly one ID from candidate_profile_ids. "
-        "Never invent an ID. If no candidates exist, use KEEP_CURRENT only if a tunnel is active. "
-        "Never request secrets or change the human emergency stop, firewall, DNS security, or tunnel protection. "
-        "Output no Markdown and no explanation outside the JSON object.\n";
+        "For vpn_failover with failover_required true, choose PROPOSE_FAILOVER with exactly one alternative candidate ID. "
+        "In vpn_failover scope do not choose KEEP_CURRENT. "
+        "Use candidate_profile_ids as the complete authorization list; never invent an ID. "
+        "Prefer recent successful HTTPS checks, fewer failures, lower measured HTTPS duration and higher measured throughput. "
+        "Never request secrets or change emergency stop, firewall, DNS security, or tunnel protection. "
+        "Output exactly one JSON object and no Markdown.\n";
+    static const char* chatSystemText =
+        "You are MATRIX AI, the Russian-speaking assistant built into the MATRIX VPN app. "
+        "Speak naturally and helpfully in Russian. Answer the user's actual question, explain app status, "
+        "and diagnose only from supplied information. Be honest about uncertainty. "
+        "You have no network tools and cannot connect, disconnect, change profiles, inspect secrets, or run actions. "
+        "Never claim you performed an action. Do not output JSON unless asked. Keep answers concise and practical.\n";
 
     std::vector<uint32_t> prompt;
     prompt.reserve(MAX_PROMPT_TOKENS);
@@ -237,6 +235,7 @@ std::string evaluateLocked(MatrixAgent* agent, const std::string& observation) {
     }
 
     prompt.push_back(agent->engine.im_start);
+    const char* systemText = chatMode ? chatSystemText : policySystemText;
     if (!appendText("system\n") || !appendText(systemText)) {
         return "{\"error\":\"MATRIX_PROMPT_TOO_LONG\"}";
     }
@@ -273,7 +272,7 @@ std::string evaluateLocked(MatrixAgent* agent, const std::string& observation) {
     std::string response;
     response.reserve(512);
     int position = static_cast<int>(prompt.size());
-    for (int generated = 0; generated < MAX_OUTPUT_TOKENS; ++generated) {
+    for (int generated = 0; generated < std::min(MAX_OUTPUT_TOKENS, std::max(1, outputTokenLimit)); ++generated) {
         if (next == agent->engine.im_end || next == agent->engine.eos || next == agent->engine.eos2) break;
         response += decodeToken(agent->tokenizer, next);
         uint32_t following = 0;
@@ -408,6 +407,24 @@ Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeCreate(JNIEnv* env, jobject,
     }
     engine_reset(&agent->engine);
     agent->engineReady = true;
+
+    // Verify the exact chat prompt/tokenization/GPU decode path before reporting Garlic ONLINE.
+    // The previous startup check only decoded one raw token and did not exercise chatMode.
+    const std::string chatProbe = evaluateLocked(
+        agent, "Ответь коротко по-русски: привет.", true, 8
+    );
+    if (chatProbe.empty() || chatProbe.rfind("{\"error\":", 0) == 0) {
+        logError((std::string("Garlic chat self-test failed: ") + chatProbe).c_str());
+        agent->engineReady = false;
+        engine_close(&agent->engine);
+        freeTokenizer(&agent->tokenizer);
+        delete agent;
+        return 0;
+    }
+    engine_reset(&agent->engine);
+    __android_log_print(ANDROID_LOG_INFO, MATRIX_AGENT_TAG,
+                        "Garlic chat self-test passed; sample: %.80s", chatProbe.c_str());
+
     __android_log_print(ANDROID_LOG_INFO, MATRIX_AGENT_TAG,
                         "Garlic Qwen3.5 engine initialized: %u layers, %u context, %u vocabulary.",
                         agent->engine.n_layers, agent->engine.max_seq, agent->engine.vocab);
@@ -433,6 +450,22 @@ Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeEvaluate(JNIEnv* env, jobject, jl
     }
     std::lock_guard<std::mutex> guard(agent->lock);
     const std::string result = evaluateLocked(agent, observation);
+    return env->NewStringUTF(result.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeChat(JNIEnv* env, jobject, jlong handle,
+                                                     jstring userMessage) {
+    auto* agent = reinterpret_cast<MatrixAgent*>(handle);
+    if (!agent || !userMessage) {
+        return env->NewStringUTF("MATRIX AI сейчас не готов. Нажмите «Пробудить» и дождитесь статуса GARLIC ONLINE.");
+    }
+    const std::string message = jstringToString(env, userMessage);
+    if (message.empty() || message.size() > 6000) {
+        return env->NewStringUTF("Сообщение пустое или слишком длинное. Сократите его и отправьте ещё раз.");
+    }
+    std::lock_guard<std::mutex> guard(agent->lock);
+    const std::string result = evaluateLocked(agent, message, true);
     return env->NewStringUTF(result.c_str());
 }
 

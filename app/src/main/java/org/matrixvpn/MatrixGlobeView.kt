@@ -22,16 +22,16 @@ class MatrixGlobeView(context: Context) : View(context) {
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 0.8f * density
-        color = Color.argb(72, 35, 255, 126)
+        color = Color.argb(92, 75, 205, 255)
     }
     private val landPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.argb(48, 40, 255, 112)
+        color = Color.argb(28, 95, 205, 255)
     }
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.2f * density
-        color = Color.argb(150, 55, 255, 130)
+        color = Color.argb(175, 95, 215, 255)
     }
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -40,7 +40,7 @@ class MatrixGlobeView(context: Context) : View(context) {
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(105, 91, 255, 142)
+        color = Color.argb(125, 125, 220, 255)
         textSize = 9f * density
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
     }
@@ -85,7 +85,7 @@ class MatrixGlobeView(context: Context) : View(context) {
         if (radius <= 0f) return
         glowPaint.shader = RadialGradient(
             centerX, centerY, radius * 1.55f,
-            intArrayOf(Color.argb(32, 0, 255, 92), Color.argb(10, 0, 180, 90), Color.TRANSPARENT),
+            intArrayOf(Color.argb(65, 45, 180, 255), Color.argb(22, 30, 115, 220), Color.TRANSPARENT),
             floatArrayOf(0f, 0.68f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawCircle(centerX, centerY, radius * 1.55f, glowPaint)
@@ -93,7 +93,7 @@ class MatrixGlobeView(context: Context) : View(context) {
 
         spherePaint.shader = RadialGradient(
             centerX - radius * 0.28f, centerY - radius * 0.34f, radius * 1.45f,
-            intArrayOf(Color.rgb(8, 62, 39), Color.rgb(3, 28, 24), Color.rgb(1, 12, 17)),
+            intArrayOf(Color.argb(112, 65, 170, 225), Color.argb(82, 20, 85, 145), Color.argb(45, 2, 20, 48)),
             floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawCircle(centerX, centerY, radius, spherePaint)
@@ -137,22 +137,22 @@ class MatrixGlobeView(context: Context) : View(context) {
             val a = trail[i - 1]
             val b = trail[i]
             if (a.depth > 0f && b.depth > 0f) {
-                trailPaint.color = Color.argb((28 + i * 4).coerceAtMost(220), 45, 255, 105)
+                trailPaint.color = Color.argb((35 + i * 4).coerceAtMost(225), 75, 195, 255)
                 trailPaint.strokeWidth = (1.2f + i / 22f) * density
                 canvas.drawLine(a.x, a.y, b.x, b.y, trailPaint)
             }
         }
         val node = project(currentLon, currentLat, rotation)
         if (node.depth > 0f) {
-            glowPaint.color = Color.argb(100, 80, 255, 75)
-            glowPaint.setShadowLayer(15f * density, 0f, 0f, Color.rgb(20, 255, 70))
+            glowPaint.color = Color.argb(135, 80, 195, 255)
+            glowPaint.setShadowLayer(15f * density, 0f, 0f, Color.rgb(45, 175, 255))
             canvas.drawCircle(node.x, node.y, 7f * density, glowPaint)
             glowPaint.clearShadowLayer()
-            dotPaint.color = Color.rgb(175, 255, 115)
+            dotPaint.color = Color.rgb(205, 240, 255)
             canvas.drawCircle(node.x, node.y, 3.2f * density, dotPaint)
         }
         canvas.restoreToCount(save)
-        outlinePaint.color = Color.argb(165, 48, 255, 126)
+        outlinePaint.color = Color.argb(190, 75, 195, 255)
         outlinePaint.strokeWidth = 1.1f * density
         canvas.drawCircle(centerX, centerY, radius, outlinePaint)
         labelPaint.textSize = 9f * density
