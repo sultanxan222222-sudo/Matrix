@@ -290,7 +290,7 @@ class MainActivity : Activity() {
             fistIconAnimation = drawable as? Animatable
         }
         val menuSubtitle = TextView(this).apply {
-            text = "PRIVATE NETWORK  /  0.8.6"
+            text = "PRIVATE NETWORK  /  0.8.7 TV"
             textSize = 11f
             letterSpacing = 0.18f
             setTextColor(Color.rgb(166, 210, 190))
@@ -300,7 +300,7 @@ class MainActivity : Activity() {
         val connectionHeading = sectionHeading("СОСТОЯНИЕ СОЕДИНЕНИЯ")
         val helpHeading = sectionHeading("СПРАВКА")
         status = TextView(this).apply {
-            text = "MATRIX GLASS  •  0.8.6\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
+            text = "MATRIX GLASS  •  0.8.7 TV\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
             textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -491,6 +491,30 @@ class MainActivity : Activity() {
         emergencyStopButton.stateListAnimator = null
         styleGlassModeButton(warpModeButton, false)
         styleGlassModeButton(connectButton, false)
+        // Android TV remote support: visible focus ring and predictable D-pad focus.
+        val remoteButtons = listOf(
+            warpModeButton, connectButton, importButton, findWireGuardButton, profilesButton,
+            recoveryButton, aiPowerButton, aiChatButton, installGarlicButton,
+            emergencyStopButton, findVpnButton, httpProxyButton, pasteButton
+        )
+        remoteButtons.forEach { button ->
+            button.isFocusable = true
+            button.isFocusableInTouchMode = true
+            button.onFocusChangeListener = View.OnFocusChangeListener { view, hasFocus ->
+                val densityForFocus = resources.displayMetrics.density
+                view.scaleX = if (hasFocus) 1.035f else 1.0f
+                view.scaleY = if (hasFocus) 1.035f else 1.0f
+                view.elevation = (if (hasFocus) 14f else 5f) * densityForFocus
+                view.foreground = GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    cornerRadius = 20f * densityForFocus
+                    setStroke(
+                        if (hasFocus) (3f * densityForFocus).toInt().coerceAtLeast(2) else 0,
+                        if (hasFocus) Color.rgb(80, 235, 190) else Color.TRANSPARENT
+                    )
+                }
+            }
+        }
         refreshAiPowerButton()
         help.setTextColor(Color.rgb(165, 198, 184))
         help.textSize = 12f
@@ -526,6 +550,8 @@ class MainActivity : Activity() {
             if (!isFinishing && !isDestroyed) {
                 mainScreenShown = true
                 setContentView(screenRoot)
+                // Put the first D-pad focus on the primary VPN action after splash.
+                connectButton.post { connectButton.requestFocus() }
                 splashFistIconAnimation?.stop()
                 if (activityStarted) fistIconAnimation?.start()
             }
