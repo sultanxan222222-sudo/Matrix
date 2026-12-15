@@ -124,7 +124,8 @@ class GarlicMatrixPolicy(
 
     private external fun nativeCreate(assetManager: android.content.res.AssetManager, modelDirectory: String): Long
     private external fun nativeGetLastError(): String
-    private external fun nativeEvaluate(handle: Long, observationJson: String): String\n    private external fun nativeChat(handle: Long, userMessage: String): String
+    private external fun nativeEvaluate(handle: Long, observationJson: String): String
+    private external fun nativeChat(handle: Long, userMessage: String): String
     private external fun nativeClose(handle: Long)
 
     data class InitializationResult(
