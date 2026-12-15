@@ -418,6 +418,9 @@ class MainActivity : Activity() {
             addView(aiChatButton, menuButtonParams())
             addView(httpProxyButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
+            // Restore the existing model-management and emergency-stop controls.
+            addView(installGarlicButton, menuButtonParams())
+            addView(emergencyStopButton, menuButtonParams())
         }
         val menuContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -915,17 +918,26 @@ class MainActivity : Activity() {
             send.isEnabled = false
             send.text = "ДУМАЮ…"
             transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
-            garlicProfileSelector.chat(prompt).whenComplete { answer, error ->
-                runOnUiThread {
-                    send.isEnabled = true
-                    send.text = "ОТПРАВИТЬ"
-                    val reply = if (error == null) answer?.trim().orEmpty()
-                        else "Ошибка локальной модели: ${error.cause?.message ?: error.message ?: "неизвестная ошибка"}"
-                    val safeReply = reply.ifBlank { "Модель вернула пустой ответ. Попробуй сформулировать вопрос иначе." }
-                    garlicChatHistory.add("assistant" to safeReply)
-                    transcript.append("\n$safeReply")
-                    transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+            try {
+                garlicProfileSelector.chat(prompt).whenComplete { answer, error ->
+                    runOnUiThread {
+                        send.isEnabled = true
+                        send.text = "ОТПРАВИТЬ"
+                        val reply = if (error == null) answer?.trim().orEmpty()
+                            else "Ошибка локальной модели: ${error.cause?.message ?: error.message ?: "неизвестная ошибка"}"
+                        val safeReply = reply.ifBlank { "Модель вернула пустой ответ. Проверь установку модели и попробуй снова." }
+                        garlicChatHistory.add("assistant" to safeReply)
+                        transcript.append("\n$safeReply")
+                        transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    }
                 }
+            } catch (error: Throwable) {
+                send.isEnabled = true
+                send.text = "ОТПРАВИТЬ"
+                val visibleError = "Не удалось запустить локальный чат: ${error.message ?: error.javaClass.simpleName}"
+                garlicChatHistory.add("assistant" to visibleError)
+                transcript.append("\n\nMATRIX AI: $visibleError")
+                transcriptScroll.post { transcriptScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
             }
         }
         dialog.show()
