@@ -2548,9 +2548,41 @@ class MainActivity : Activity() {
                     finishCancelledWireGuardStartup(token)
                     return@Thread
                 }
-                val probeStartedAt = SystemClock.elapsedRealtime()
-                val probe = TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 2, retryDelayMs = 600L)
-                val latency = (SystemClock.elapsedRealtime() - probeStartedAt).coerceAtLeast(1L)
+                // Generate real traffic first: WireGuard starts its handshake only after
+                // an outbound packet. State.UP alone means only that the local TUN exists.
+                val firstProbeStartedAt = SystemClock.elapsedRealtime()
+                val firstProbe = TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 3, retryDelayMs = 1_000L)
+                val handshakeDeadline = SystemClock.elapsedRealtime() + 25_000L
+                var lastHandshake = 0L
+                while (SystemClock.elapsedRealtime() < handshakeDeadline) {
+                    if (!isVpnOperationActive(token)) {
+                        finishCancelledWireGuardStartup(token)
+                        return@Thread
+                    }
+                    lastHandshake = wireGuardBackend.getLastHandshake(matrixTunnel)
+                    if (lastHandshake > 0L) break
+                    if (lastHandshake == -3L) {
+                        throw IllegalStateException("WireGuard остановил туннель до первого peer-handshake.")
+                    }
+                    Thread.sleep(1_000L)
+                }
+                if (lastHandshake <= 0L) {
+                    val detail = when (lastHandshake) {
+                        -1L -> "движок не смог прочитать время рукопожатия"
+                        -2L -> "движок вернул ошибку чтения состояния peer"
+                        else -> "сервер не ответил на рукопожатие за 25 секунд"
+                    }
+                    throw IllegalStateException("Peer-handshake не подтверждён: $detail. Профиль не будет показан как рабочий.")
+                }
+                if (!isVpnOperationActive(token)) {
+                    finishCancelledWireGuardStartup(token)
+                    return@Thread
+                }
+
+                // A confirmed handshake is necessary but not sufficient: verify actual
+                // app traffic through the established tunnel before reporting usable access.
+                val probe = TunnelConnectivityProbe.checkAfterStartup(maxAttempts = 3, retryDelayMs = 1_000L)
+                val latency = (SystemClock.elapsedRealtime() - firstProbeStartedAt).coerceAtLeast(1L)
                 if (startingProfileId != null) {
                     NodeHealthStore.record(this, startingProfileId, probe.reachable, latency)
                 }
@@ -2558,16 +2590,16 @@ class MainActivity : Activity() {
                     finishCancelledWireGuardStartup(token)
                     return@Thread
                 }
-
-                // State.UP means the selected tunnel engine accepted the profile. A failed
-                // HTTPS probe is not proof that the peer failed. Keep the requested tunnel
-                // active and let the periodic monitor evaluate it independently.
-                connected = true
-                finalText = if (probe.reachable) {
-                    "Подключено: " + startingProfileName + "\n" + probe.message + "\nПроверка внешнего HTTPS успешна; криптографическое рукопожатие peer отдельно не подтверждено."
-                } else {
-                    "Туннель запущен: " + startingProfileName + "\nВнешний доступ пока не подтверждён. Профиль оставлен включённым — единичная ошибка проверки не отключает VPN. Проверьте сеть или выберите другой узел.\n" + probe.message
+                if (!probe.reachable) {
+                    throw IllegalStateException(
+                        "Peer-handshake подтверждён, но внешний HTTPS-трафик через туннель не прошёл проверку. " +
+                            probe.message
+                    )
                 }
+                connected = true
+                finalText = "Подключено: " + startingProfileName +
+                    "\nPeer-handshake подтверждён." +
+                    "\n" + probe.message
             } catch (e: Exception) {
                 finalText = "Ошибка запуска VPN: " + (e.message ?: e.javaClass.simpleName)
                 // Never let an obsolete worker turn off a later user session.
