@@ -2502,6 +2502,38 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Read the peer handshake from the official WireGuard statistics API without
+     * binding the app to a fork-specific GoBackend method. Returns -1 if unavailable.
+     */
+    private fun readWireGuardPeerHandshakeEpochSeconds(): Long {
+        return try {
+            val statisticsMethod = wireGuardBackend.javaClass.methods.firstOrNull {
+                it.name == "getStatistics" && it.parameterCount == 1
+            } ?: return -1L
+            val statistics = statisticsMethod.invoke(wireGuardBackend, matrixTunnel) ?: return -1L
+            val peersMethod = statistics.javaClass.methods.firstOrNull {
+                it.name == "getPeers" && it.parameterCount == 0
+            } ?: return -1L
+            val peers = peersMethod.invoke(statistics) as? Map<*, *> ?: return -1L
+            peers.values.mapNotNull { peer ->
+                if (peer == null) return@mapNotNull null
+                val handshakeMethod = peer.javaClass.methods.firstOrNull {
+                    (it.name == "getLastHandshakeTime" || it.name == "getLastHandshake") &&
+                        it.parameterCount == 0
+                } ?: return@mapNotNull null
+                val value = handshakeMethod.invoke(peer) ?: return@mapNotNull null
+                when (value) {
+                    is java.time.Instant -> value.epochSecond.takeIf { it > 0L }
+                    is Number -> value.toLong().takeIf { it > 0L }
+                    else -> null
+                }
+            }.maxOrNull() ?: 0L
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
     private fun startWireGuardTunnel(token: Long) {
         if (!isVpnOperationActive(token)) return
         val config = wireGuardConfig ?: run {
@@ -2559,7 +2591,7 @@ class MainActivity : Activity() {
                         finishCancelledWireGuardStartup(token)
                         return@Thread
                     }
-                    lastHandshake = wireGuardBackend.getLastHandshake(matrixTunnel)
+                    lastHandshake = readWireGuardPeerHandshakeEpochSeconds()
                     if (lastHandshake > 0L) break
                     if (lastHandshake == -3L) {
                         throw IllegalStateException("WireGuard остановил туннель до первого peer-handshake.")
