@@ -207,13 +207,13 @@ std::string evaluateLocked(MatrixAgent* agent, const std::string& observation, b
         "Use candidate_profile_ids as the complete authorization list; never invent an ID. "
         "Prefer recent successful HTTPS checks, fewer failures, lower measured HTTPS duration and higher measured throughput. "
         "Never request secrets or change emergency stop, firewall, DNS security, or tunnel protection. "
-        "Output exactly one JSON object and no Markdown.\\n";
+        "Output exactly one JSON object and no Markdown.\n";
     static const char* chatSystemText =
         "You are MATRIX AI, the Russian-speaking assistant built into the MATRIX VPN app. "
         "Speak naturally and helpfully in Russian. Answer the user's actual question, explain app status, "
         "and diagnose only from supplied information. Be honest about uncertainty. "
         "You have no network tools and cannot connect, disconnect, change profiles, inspect secrets, or run actions. "
-        "Never claim you performed an action. Do not output JSON unless asked. Keep answers concise and practical.\\n";
+        "Never claim you performed an action. Do not output JSON unless asked. Keep answers concise and practical.\n";
 
     std::vector<uint32_t> prompt;
     prompt.reserve(MAX_PROMPT_TOKENS);
@@ -234,7 +234,8 @@ std::string evaluateLocked(MatrixAgent* agent, const std::string& observation, b
     }
 
     prompt.push_back(agent->engine.im_start);
-    const char* systemText = chatMode ? chatSystemText : policySystemText;\n    if (!appendText("system\n") || !appendText(systemText)) {
+    const char* systemText = chatMode ? chatSystemText : policySystemText;
+    if (!appendText("system\n") || !appendText(systemText)) {
         return "{\"error\":\"MATRIX_PROMPT_TOO_LONG\"}";
     }
     prompt.push_back(agent->engine.im_end);
