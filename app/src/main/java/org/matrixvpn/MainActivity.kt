@@ -627,8 +627,8 @@ class MainActivity : Activity() {
             return
         }
         warpModeButton.text = when {
-            warpActive -> "WARP  •  ОТКЛЮЧИТЬ\\n$activeProfileName"
-            activeProfileProvider.equals("WARP", true) && activeProfileName != "Нет профиля" -> "WARP  •  ВКЛЮЧИТЬ\\n$activeProfileName"
+            warpActive -> "WARP  •  ОТКЛЮЧИТЬ\n$activeProfileName"
+            activeProfileProvider.equals("WARP", true) && activeProfileName != "Нет профиля" -> "WARP  •  ВКЛЮЧИТЬ\n$activeProfileName"
             else -> "WARP  •  ВКЛЮЧИТЬ"
         }
         connectButton.text = when {
@@ -892,8 +892,8 @@ class MainActivity : Activity() {
         send.setOnClickListener {
             val message = input.text?.toString()?.trim().orEmpty()
             if (message.isBlank()) return@setOnClickListener
-            if (message.length > 2000) {
-                transcript.append("\n\nMATRIX AI: Сообщение слишком длинное. Отправь до 2000 символов.")
+            if (message.length > 1000) {
+                transcript.append("\n\nMATRIX AI: Сообщение слишком длинное. Отправь до 1000 символов.")
                 return@setOnClickListener
             }
             if (!garlicProfileSelector.isReady) {
@@ -902,8 +902,8 @@ class MainActivity : Activity() {
                 return@setOnClickListener
             }
             val context = buildAiContext()
-            val history = garlicChatHistory.takeLast(6).joinToString("\n") { (role, text) ->
-                (if (role == "user") "Пользователь" else "MATRIX AI") + ": " + text
+            val history = garlicChatHistory.takeLast(4).joinToString("\n") { (role, text) ->
+                (if (role == "user") "Пользователь" else "MATRIX AI") + ": " + text.take(300)
             }
             val prompt = "Контекст MATRIX VPN (снимок на момент вопроса): $context\n" +
                 "Краткая история диалога:\n$history\n\nСообщение пользователя: $message"
