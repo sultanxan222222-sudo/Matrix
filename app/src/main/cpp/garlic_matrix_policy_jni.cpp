@@ -188,7 +188,8 @@ bool findSpecialToken(const Tokenizer& tokenizer, const char* spelling, uint32_t
     return false;
 }
 
-std::string evaluateLocked(MatrixAgent* agent, const std::string& observation, bool chatMode = false) {
+std::string evaluateLocked(MatrixAgent* agent, const std::string& observation, bool chatMode = false,
+                           int outputTokenLimit = MAX_OUTPUT_TOKENS) {
     if (!agent || !agent->engineReady || !agent->tokenizerReady) {
         return "{\"error\":\"MATRIX_GARLIC_NOT_READY\"}";
     }
@@ -271,7 +272,7 @@ std::string evaluateLocked(MatrixAgent* agent, const std::string& observation, b
     std::string response;
     response.reserve(512);
     int position = static_cast<int>(prompt.size());
-    for (int generated = 0; generated < MAX_OUTPUT_TOKENS; ++generated) {
+    for (int generated = 0; generated < std::min(MAX_OUTPUT_TOKENS, std::max(1, outputTokenLimit)); ++generated) {
         if (next == agent->engine.im_end || next == agent->engine.eos || next == agent->engine.eos2) break;
         response += decodeToken(agent->tokenizer, next);
         uint32_t following = 0;
@@ -406,6 +407,24 @@ Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeCreate(JNIEnv* env, jobject,
     }
     engine_reset(&agent->engine);
     agent->engineReady = true;
+
+    // Verify the exact chat prompt/tokenization/GPU decode path before reporting Garlic ONLINE.
+    // The previous startup check only decoded one raw token and did not exercise chatMode.
+    const std::string chatProbe = evaluateLocked(
+        agent, "Ответь коротко по-русски: привет.", true, 8
+    );
+    if (chatProbe.empty() || chatProbe.rfind("{\\"error\\":", 0) == 0) {
+        logError((std::string("Garlic chat self-test failed: ") + chatProbe).c_str());
+        agent->engineReady = false;
+        engine_close(&agent->engine);
+        freeTokenizer(&agent->tokenizer);
+        delete agent;
+        return 0;
+    }
+    engine_reset(&agent->engine);
+    __android_log_print(ANDROID_LOG_INFO, MATRIX_AGENT_TAG,
+                        "Garlic chat self-test passed; sample: %.80s", chatProbe.c_str());
+
     __android_log_print(ANDROID_LOG_INFO, MATRIX_AGENT_TAG,
                         "Garlic Qwen3.5 engine initialized: %u layers, %u context, %u vocabulary.",
                         agent->engine.n_layers, agent->engine.max_seq, agent->engine.vocab);
