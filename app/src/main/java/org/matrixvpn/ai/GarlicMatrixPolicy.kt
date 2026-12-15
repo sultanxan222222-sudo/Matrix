@@ -72,6 +72,16 @@ class GarlicMatrixPolicy(
         nativeEvaluate(handle, observationJson)
     }
 
+    /** Runs one bounded, text-only turn through the on-device Garlic model. */
+    fun chat(message: String): CompletableFuture<String> = submit {
+        require(message.isNotBlank() && message.length <= 6000) {
+            "Сообщение пустое или слишком длинное."
+        }
+        val handle = nativeHandle
+        check(handle != 0L) { "Garlic MATRIX policy is not initialized." }
+        nativeChat(handle, message)
+    }
+
     private fun <T> submit(action: () -> T): CompletableFuture<T> {
         val future = CompletableFuture<T>()
         if (closed.get()) {
@@ -114,7 +124,7 @@ class GarlicMatrixPolicy(
 
     private external fun nativeCreate(assetManager: android.content.res.AssetManager, modelDirectory: String): Long
     private external fun nativeGetLastError(): String
-    private external fun nativeEvaluate(handle: Long, observationJson: String): String
+    private external fun nativeEvaluate(handle: Long, observationJson: String): String\n    private external fun nativeChat(handle: Long, userMessage: String): String
     private external fun nativeClose(handle: Long)
 
     data class InitializationResult(
