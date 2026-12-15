@@ -258,7 +258,7 @@ class MainActivity : Activity() {
         runOnUiThread {
             tunnelUp = newState == State.UP
             status.text = if (tunnelUp) {
-                "VPN-туннель: подключён\nПрофиль: $activeProfileName\nПроверяется доступ через туннель…"
+                "Локальный VPN-интерфейс создан\nПрофиль: $activeProfileName\nОжидаю peer-handshake и проверку реального трафика…"
             } else {
                 "VPN-туннель: отключён\nАктивный профиль: $activeProfileName"
             }
