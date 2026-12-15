@@ -413,7 +413,7 @@ Java_org_matrixvpn_ai_GarlicMatrixPolicy_nativeCreate(JNIEnv* env, jobject,
     const std::string chatProbe = evaluateLocked(
         agent, "Ответь коротко по-русски: привет.", true, 8
     );
-    if (chatProbe.empty() || chatProbe.rfind("{\\"error\\":", 0) == 0) {
+    if (chatProbe.empty() || chatProbe.rfind("{\"error\":", 0) == 0) {
         logError((std::string("Garlic chat self-test failed: ") + chatProbe).c_str());
         agent->engineReady = false;
         engine_close(&agent->engine);
