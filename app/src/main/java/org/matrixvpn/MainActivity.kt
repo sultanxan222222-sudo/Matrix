@@ -396,7 +396,6 @@ class MainActivity : Activity() {
             addView(aiHeading)
             addView(garlicStatus, menuButtonParams())
             addView(aiPowerButton, menuButtonParams())
-            addView(aiChatButton, menuButtonParams())
         }
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -627,7 +626,11 @@ class MainActivity : Activity() {
             connectButton.isEnabled = true
             return
         }
-        warpModeButton.text = if (warpActive) "WARP  •  ОТКЛЮЧИТЬ" else "WARP  •  ВКЛЮЧИТЬ"
+        warpModeButton.text = when {
+            warpActive -> "WARP  •  ОТКЛЮЧИТЬ\\n$activeProfileName"
+            activeProfileProvider.equals("WARP", true) && activeProfileName != "Нет профиля" -> "WARP  •  ВКЛЮЧИТЬ\\n$activeProfileName"
+            else -> "WARP  •  ВКЛЮЧИТЬ"
+        }
         connectButton.text = when {
             openVpnActive && openVpnState == MatrixVpnService.STATE_DISCONNECTING -> "VPN  •  ОТКЛЮЧЕНИЕ…"
             openVpnActive -> "VPN  •  ОТКЛЮЧИТЬ"
@@ -656,7 +659,7 @@ class MainActivity : Activity() {
             return
         }
         val profiles = SecureProfileVault.list(this).filter { it.provider.equals("WARP", true) }
-        if (profiles.isEmpty()) fetchFreeWarpProfile() else chooseSavedProfilesWithGarlic(profiles, "WARP")
+        if (profiles.isEmpty()) fetchFreeWarpProfile() else showSavedModeProfiles(profiles, "WARP")
     }
 
         private fun onVpnModeClick() {
@@ -1638,10 +1641,6 @@ class MainActivity : Activity() {
     }
 
     private fun showGeneratedWarpProfiles(profiles: List<org.matrixvpn.profile.SavedVpnProfile>) {
-        if (garlicProfileSelector.isReady || garlicInitializationInProgress) {
-            chooseSavedProfilesWithGarlic(profiles, "WARP")
-            return
-        }
         val labels = profiles.map { profile ->
             val text = SecureProfileVault.load(this, profile.id)
             val endpoint = if (text == null) "адрес не определён"
@@ -1663,6 +1662,8 @@ class MainActivity : Activity() {
                     activeProfileName = chosen.name
                     activeProfileProvider = "WARP"
                     SecureProfileVault.setActive(this, chosen.id)
+                    refreshModeButtons()
+                    warpModeButton.isEnabled = true
                     connectButton.isEnabled = true
                     status.text = "Выбран отдельный режим WARP\nУзел: ${chosen.name}\nЗапрашиваю разрешение Android…"
                     requestSelectedProfileVpnPermission()
