@@ -200,6 +200,16 @@ class GarlicProfileSelector(context: Context) : Closeable {
         }
     }
 
+    fun chat(message: String): CompletableFuture<String> {
+        val currentPolicy = policy
+        if (!isReady || currentPolicy == null) {
+            return CompletableFuture.completedFuture(
+                "Модель Garlic ещё не готова. Нажмите «MATRIX AI • ПРОБУДИТЬ» и дождитесь GARLIC ONLINE."
+            )
+        }
+        return currentPolicy.chat(message)
+    }
+
     private fun rankByMeasuredHistory(candidates: List<SavedVpnProfile>): SavedVpnProfile? {
         val evidence = candidates.map { profile ->
             val sample = NodeHealthStore.snapshot(app, profile.id)
