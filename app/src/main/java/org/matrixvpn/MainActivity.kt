@@ -1620,7 +1620,6 @@ class MainActivity : Activity() {
         Thread {
             val savedProfiles = mutableListOf<org.matrixvpn.profile.SavedVpnProfile>()
             val savedProfileIds = HashSet<String>()
-            val seenWarpEndpoints = HashSet<String>()
             val errors = mutableListOf<String>()
             try {
                 // Request recently checked WARP endpoints first; use hostname mode if Lab is unavailable.
@@ -1698,14 +1697,12 @@ class MainActivity : Activity() {
                                     "Формат не поддерживается встроенным движком."
                                 }
                                 Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
-                                val endpointKey = inspected.endpointHints.firstOrNull()
-                                    ?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                                if (endpointKey != null && !seenWarpEndpoints.add(endpointKey)) {
-                                    errors.add("$endpointMode: повторяющийся WARP endpoint пропущен")
-                                    continue
-                                }
+                                // WARP commonly uses Cloudflare anycast endpoints. Two
+                                // genuinely different client configs may share that endpoint,
+                                // so deduplicate by the full config fingerprint in the vault,
+                                // not by endpoint IP alone.
                                 val number = savedProfiles.size + 1
-                                val endpoint = endpointKey?.take(42)
+                                val endpoint = inspected.endpointHints.firstOrNull()?.take(42)
                                 val generationLabel = when {
                                     endpointMode == "hostname-legacy" -> "WARP Legacy"
                                     cps5Applied && mobileApplied -> "WARP AWG2 Mobile CPS5"
@@ -1736,10 +1733,6 @@ class MainActivity : Activity() {
                         for (candidate in directProfiles) {
                             if (savedProfiles.size >= 3) break
                             Config.parse(ByteArrayInputStream(candidate.content.toByteArray(Charsets.UTF_8)))
-                            val inspected = VpnProfileInspector.inspect(candidate.content)
-                            val endpointKey = inspected.endpointHints.firstOrNull()
-                                ?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                            if (endpointKey != null && !seenWarpEndpoints.add(endpointKey)) continue
                             val saved = SecureProfileVault.save(this, candidate.name, "WARP", candidate.content)
                             if (savedProfileIds.add(saved.id)) savedProfiles.add(saved)
                         }
