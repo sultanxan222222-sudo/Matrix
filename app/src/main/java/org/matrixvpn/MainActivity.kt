@@ -39,6 +39,7 @@ import org.matrixvpn.network.NetworkWatcher
 import org.matrixvpn.network.TunnelConnectivityProbe
 import org.matrixvpn.network.DownloadSpeedProbe
 import org.matrixvpn.network.CloudflareWarpRegistrationClient
+import org.matrixvpn.network.PublicHttpConnectProxyScout
 import org.matrixvpn.caravan.OpenVpnRouteScout
 import org.matrixvpn.caravan.RelayProbeStatus
 import org.matrixvpn.caravan.RelayProbeTarget
@@ -3115,15 +3116,49 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
         }
+        val findProxyButton = Button(this).apply {
+            text = "НАЙТИ И ПРОВЕРИТЬ БЕСПЛАТНЫЕ ПРОКСИ"
+            isAllCaps = false
+            setOnClickListener {
+                isEnabled = false
+                text = "ПОИСК И ПРОВЕРКА…"
+                status.text = "MATRIX ищет бесплатные HTTP CONNECT прокси и проверяет TLS-соединение через каждый адрес. Это может занять некоторое время."
+                Thread {
+                    val found = runCatching { PublicHttpConnectProxyScout.discoverAndCheck(12) }
+                        .getOrDefault(emptyList())
+                    runOnUiThread {
+                        isEnabled = true
+                        text = "НАЙТИ И ПРОВЕРИТЬ БЕСПЛАТНЫЕ ПРОКСИ"
+                        if (found.isEmpty()) {
+                            status.text = "Подходящих рабочих HTTP CONNECT прокси сейчас не найдено. Попробуйте позже."
+                            showError("Прокси не найдены", "Публичные адреса часто отключаются или не пропускают защищённое соединение. MATRIX не будет выдавать простой открытый порт за рабочий прокси.")
+                        } else {
+                            val labels = found.map { "${it.displayAddress}  •  ${it.latencyMs} мс" }.toTypedArray()
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Проверенные HTTP CONNECT прокси")
+                                .setMessage("Выберите адрес. MATRIX автоматически заполнит адрес и порт. Проверка подтверждает CONNECT и TLS до тестового узла, но не гарантирует стабильность или безопасность публичного прокси.")
+                                .setItems(labels) { _, which ->
+                                    hostInput.setText(found[which].host)
+                                    portInput.setText(found[which].port.toString())
+                                    status.text = "Выбран прокси ${found[which].displayAddress}. Поля заполнены — можно сохранить профиль."
+                                }
+                                .setNegativeButton("Отмена", null)
+                                .show()
+                        }
+                    }
+                }.start()
+            }
+        }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 8, 24, 8)
+            addView(findProxyButton)
             addView(hostInput)
             addView(portInput)
         }
         AlertDialog.Builder(this)
             .setTitle("HTTP CONNECT • TCP")
-            .setMessage("Укажите свой доверенный HTTP-прокси. MATRIX сохранит отдельную копию профиля с http-proxy. Это прокси-транспорт, а не гарантия обхода DPI. В этой версии прокси с авторизацией не поддерживаются.")
+            .setMessage("MATRIX может найти бесплатные публичные HTTP CONNECT прокси, проверить CONNECT + TLS и автоматически заполнить адрес и порт. Поддерживаются только TCP-профили OpenVPN; авторизация прокси пока не поддерживается. Публичные прокси недоверенные — не используйте их для чувствительных данных.")
             .setView(fields)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить копию") { _, _ ->
