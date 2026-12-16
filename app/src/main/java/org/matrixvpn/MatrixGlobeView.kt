@@ -64,7 +64,7 @@ class MatrixGlobeView(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         centerX = w / 2f
         centerY = h * 0.52f
-        radius = minOf(w * 0.43f, h * 0.235f).coerceAtLeast(82f * density)
+        radius = minOf(w * 0.22f, h * 0.12f).coerceAtLeast(48f * density)
     }
 
     private data class ProjectedPoint(val x: Float, val y: Float, val depth: Float)
