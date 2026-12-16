@@ -39,6 +39,7 @@ import org.matrixvpn.network.NetworkWatcher
 import org.matrixvpn.network.TunnelConnectivityProbe
 import org.matrixvpn.network.DownloadSpeedProbe
 import org.matrixvpn.network.CloudflareWarpRegistrationClient
+import org.matrixvpn.network.PublicHttpConnectProxyScout
 import org.matrixvpn.caravan.OpenVpnRouteScout
 import org.matrixvpn.caravan.RelayProbeStatus
 import org.matrixvpn.caravan.RelayProbeTarget
@@ -290,7 +291,7 @@ class MainActivity : Activity() {
             fistIconAnimation = drawable as? Animatable
         }
         val menuSubtitle = TextView(this).apply {
-            text = "PRIVATE NETWORK  /  0.8.6"
+            text = "PRIVATE NETWORK  /  0.8.8"
             textSize = 11f
             letterSpacing = 0.18f
             setTextColor(Color.rgb(166, 210, 190))
@@ -300,7 +301,7 @@ class MainActivity : Activity() {
         val connectionHeading = sectionHeading("СОСТОЯНИЕ СОЕДИНЕНИЯ")
         val helpHeading = sectionHeading("СПРАВКА")
         status = TextView(this).apply {
-            text = "MATRIX GLASS  •  0.8.6\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
+            text = "MATRIX GLASS  •  0.8.8\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
             textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -466,9 +467,9 @@ class MainActivity : Activity() {
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
-            button.background = glassSurface(
+            button.background = MatrixCodeGlassDrawable(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
-                Color.argb(92, 170, 205, 175), 20f
+                Color.argb(92, 170, 205, 175), 20f * resources.displayMetrics.density
             )
             button.backgroundTintList = null
             button.setTextColor(Color.rgb(222, 239, 228))
@@ -608,7 +609,7 @@ class MainActivity : Activity() {
     private fun styleGlassModeButton(button: Button, active: Boolean) {
         val gold = if (active) Color.argb(255, 255, 224, 145) else Color.argb(210, 190, 205, 184)
         val tint = if (active) Color.argb(132, 205, 164, 76) else Color.argb(86, 105, 170, 150)
-        button.background = glassSurface(tint, gold, 30f)
+        button.background = MatrixCodeGlassDrawable(tint, gold, 30f * resources.displayMetrics.density)
         button.backgroundTintList = null
         button.setTextColor(if (active) Color.rgb(255, 242, 205) else Color.rgb(232, 239, 222))
         button.textSize = 16f
@@ -1619,6 +1620,7 @@ class MainActivity : Activity() {
         connectButton.isEnabled = false
         Thread {
             val savedProfiles = mutableListOf<org.matrixvpn.profile.SavedVpnProfile>()
+            val savedProfileIds = HashSet<String>()
             val errors = mutableListOf<String>()
             try {
                 // Request recently checked WARP endpoints first; use hostname mode if Lab is unavailable.
@@ -1696,6 +1698,10 @@ class MainActivity : Activity() {
                                     "Формат не поддерживается встроенным движком."
                                 }
                                 Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
+                                // WARP commonly uses Cloudflare anycast endpoints. Two
+                                // genuinely different client configs may share that endpoint,
+                                // so deduplicate by the full config fingerprint in the vault,
+                                // not by endpoint IP alone.
                                 val number = savedProfiles.size + 1
                                 val endpoint = inspected.endpointHints.firstOrNull()?.take(42)
                                 val generationLabel = when {
@@ -1705,7 +1711,8 @@ class MainActivity : Activity() {
                                 }
                                 val name = if (endpoint.isNullOrBlank()) "$generationLabel • $number"
                                     else "$generationLabel • $number • $endpoint"
-                                savedProfiles.add(SecureProfileVault.save(this, name, "WARP", text))
+                                val saved = SecureProfileVault.save(this, name, "WARP", text)
+                                if (savedProfileIds.add(saved.id)) savedProfiles.add(saved)
                             } catch (e: Exception) {
                                 errors.add("Профиль ${savedProfiles.size + 1}: ${e.message ?: "ошибка проверки"}")
                             }
@@ -1727,11 +1734,21 @@ class MainActivity : Activity() {
                         for (candidate in directProfiles) {
                             if (savedProfiles.size >= 3) break
                             Config.parse(ByteArrayInputStream(candidate.content.toByteArray(Charsets.UTF_8)))
-                            savedProfiles.add(SecureProfileVault.save(this, candidate.name, "WARP", candidate.content))
+                            val saved = SecureProfileVault.save(this, candidate.name, "WARP", candidate.content)
+                            if (savedProfileIds.add(saved.id)) savedProfiles.add(saved)
                         }
                     } catch (directError: Exception) {
                         errors.add("Cloudflare Direct: ${directError.message ?: "регистрация не удалась"}")
                     }
+                }
+                // If this run only returned configs already in the vault, offer those
+                // saved unique variants instead of reporting a false generation failure.
+                if (savedProfiles.isEmpty()) {
+                    savedProfiles.addAll(
+                        SecureProfileVault.list(this)
+                            .filter { it.provider.equals("WARP", true) }
+                            .take(3)
+                    )
                 }
                 require(savedProfiles.isNotEmpty()) {
                     errors.joinToString("\n").ifBlank { "Генератор не выдал совместимых профилей." }
@@ -1966,7 +1983,10 @@ class MainActivity : Activity() {
         val mirrorFailure: Exception
         try {
             val mirror = fetchVpnGateMirror()
-            val ordered = prioritizeVpnGateServers(mirror.first, liveMirrorIps).take(30)
+            val ordered = prioritizeVpnGateServers(
+                mirror.first.distinctBy { it.ip.trim() },
+                liveMirrorIps
+            ).take(30)
             val matches = ordered.count { it.ip in liveMirrorIps }
             val liveLabel = if (liveMirrorIps.isEmpty()) "" else
                 " • live-зеркало: " + matches + " совпадений"
@@ -2012,7 +2032,7 @@ class MainActivity : Activity() {
                 val config = fields[configIndex].trim()
                 if (host.isBlank() || !isValidIpv4(ip) || config.isBlank()) null
                 else VpnGateServer(host, ip, country, ping, speed, sessions, score, config)
-            }.distinctBy { it.host + "|" + it.ip }
+            }.distinctBy { it.ip }
                 .sortedWith(compareByDescending<VpnGateServer> { it.score }
                     .thenBy { if (it.ping < 0) Long.MAX_VALUE else it.ping })
             require(servers.isNotEmpty()) { "Официальный каталог не содержит пригодных OpenVPN-конфигураций." }
@@ -3096,15 +3116,49 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
         }
+        val findProxyButton = Button(this).apply {
+            text = "НАЙТИ И ПРОВЕРИТЬ БЕСПЛАТНЫЕ ПРОКСИ"
+            isAllCaps = false
+            setOnClickListener {
+                isEnabled = false
+                text = "ПОИСК И ПРОВЕРКА…"
+                status.text = "MATRIX ищет бесплатные HTTP CONNECT прокси и проверяет TLS-соединение через каждый адрес. Это может занять некоторое время."
+                Thread {
+                    val found = runCatching { PublicHttpConnectProxyScout.discoverAndCheck(12) }
+                        .getOrDefault(emptyList())
+                    runOnUiThread {
+                        isEnabled = true
+                        text = "НАЙТИ И ПРОВЕРИТЬ БЕСПЛАТНЫЕ ПРОКСИ"
+                        if (found.isEmpty()) {
+                            status.text = "Подходящих рабочих HTTP CONNECT прокси сейчас не найдено. Попробуйте позже."
+                            showError("Прокси не найдены", "Публичные адреса часто отключаются или не пропускают защищённое соединение. MATRIX не будет выдавать простой открытый порт за рабочий прокси.")
+                        } else {
+                            val labels = found.map { "${it.displayAddress}  •  ${it.latencyMs} мс" }.toTypedArray()
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Проверенные HTTP CONNECT прокси")
+                                .setMessage("Выберите адрес. MATRIX автоматически заполнит адрес и порт. Проверка подтверждает CONNECT и TLS до тестового узла, но не гарантирует стабильность или безопасность публичного прокси.")
+                                .setItems(labels) { _, which ->
+                                    hostInput.setText(found[which].host)
+                                    portInput.setText(found[which].port.toString())
+                                    status.text = "Выбран прокси ${found[which].displayAddress}. Поля заполнены — можно сохранить профиль."
+                                }
+                                .setNegativeButton("Отмена", null)
+                                .show()
+                        }
+                    }
+                }.start()
+            }
+        }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 8, 24, 8)
+            addView(findProxyButton)
             addView(hostInput)
             addView(portInput)
         }
         AlertDialog.Builder(this)
             .setTitle("HTTP CONNECT • TCP")
-            .setMessage("Укажите свой доверенный HTTP-прокси. MATRIX сохранит отдельную копию профиля с http-proxy. Это прокси-транспорт, а не гарантия обхода DPI. В этой версии прокси с авторизацией не поддерживаются.")
+            .setMessage("MATRIX может найти бесплатные публичные HTTP CONNECT прокси, проверить CONNECT + TLS и автоматически заполнить адрес и порт. Поддерживаются только TCP-профили OpenVPN; авторизация прокси пока не поддерживается. Публичные прокси недоверенные — не используйте их для чувствительных данных.")
             .setView(fields)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить копию") { _, _ ->
