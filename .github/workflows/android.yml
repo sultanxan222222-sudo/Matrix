@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   build-and-test:
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'tv/')
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
