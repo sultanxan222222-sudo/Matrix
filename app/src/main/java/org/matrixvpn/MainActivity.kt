@@ -1619,6 +1619,8 @@ class MainActivity : Activity() {
         connectButton.isEnabled = false
         Thread {
             val savedProfiles = mutableListOf<org.matrixvpn.profile.SavedVpnProfile>()
+            val savedProfileIds = HashSet<String>()
+            val seenWarpEndpoints = HashSet<String>()
             val errors = mutableListOf<String>()
             try {
                 // Request recently checked WARP endpoints first; use hostname mode if Lab is unavailable.
@@ -1696,8 +1698,14 @@ class MainActivity : Activity() {
                                     "Формат не поддерживается встроенным движком."
                                 }
                                 Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
+                                val endpointKey = inspected.endpointHints.firstOrNull()
+                                    ?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                                if (endpointKey != null && !seenWarpEndpoints.add(endpointKey)) {
+                                    errors.add("$endpointMode: повторяющийся WARP endpoint пропущен")
+                                    continue
+                                }
                                 val number = savedProfiles.size + 1
-                                val endpoint = inspected.endpointHints.firstOrNull()?.take(42)
+                                val endpoint = endpointKey?.take(42)
                                 val generationLabel = when {
                                     endpointMode == "hostname-legacy" -> "WARP Legacy"
                                     cps5Applied && mobileApplied -> "WARP AWG2 Mobile CPS5"
@@ -1705,7 +1713,8 @@ class MainActivity : Activity() {
                                 }
                                 val name = if (endpoint.isNullOrBlank()) "$generationLabel • $number"
                                     else "$generationLabel • $number • $endpoint"
-                                savedProfiles.add(SecureProfileVault.save(this, name, "WARP", text))
+                                val saved = SecureProfileVault.save(this, name, "WARP", text)
+                                if (savedProfileIds.add(saved.id)) savedProfiles.add(saved)
                             } catch (e: Exception) {
                                 errors.add("Профиль ${savedProfiles.size + 1}: ${e.message ?: "ошибка проверки"}")
                             }
@@ -1727,7 +1736,12 @@ class MainActivity : Activity() {
                         for (candidate in directProfiles) {
                             if (savedProfiles.size >= 3) break
                             Config.parse(ByteArrayInputStream(candidate.content.toByteArray(Charsets.UTF_8)))
-                            savedProfiles.add(SecureProfileVault.save(this, candidate.name, "WARP", candidate.content))
+                            val inspected = VpnProfileInspector.inspect(candidate.content)
+                            val endpointKey = inspected.endpointHints.firstOrNull()
+                                ?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                            if (endpointKey != null && !seenWarpEndpoints.add(endpointKey)) continue
+                            val saved = SecureProfileVault.save(this, candidate.name, "WARP", candidate.content)
+                            if (savedProfileIds.add(saved.id)) savedProfiles.add(saved)
                         }
                     } catch (directError: Exception) {
                         errors.add("Cloudflare Direct: ${directError.message ?: "регистрация не удалась"}")
@@ -1966,7 +1980,10 @@ class MainActivity : Activity() {
         val mirrorFailure: Exception
         try {
             val mirror = fetchVpnGateMirror()
-            val ordered = prioritizeVpnGateServers(mirror.first, liveMirrorIps).take(30)
+            val ordered = prioritizeVpnGateServers(
+                mirror.first.distinctBy { it.ip.trim() + "|" + it.host.trim().lowercase() },
+                liveMirrorIps
+            ).take(30)
             val matches = ordered.count { it.ip in liveMirrorIps }
             val liveLabel = if (liveMirrorIps.isEmpty()) "" else
                 " • live-зеркало: " + matches + " совпадений"
