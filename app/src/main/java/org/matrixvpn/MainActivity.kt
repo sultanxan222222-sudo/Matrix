@@ -466,9 +466,9 @@ class MainActivity : Activity() {
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
-            button.background = glassSurface(
+            button.background = MatrixCodeGlassDrawable(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
-                Color.argb(92, 170, 205, 175), 20f
+                Color.argb(92, 170, 205, 175), 20f * resources.displayMetrics.density
             )
             button.backgroundTintList = null
             button.setTextColor(Color.rgb(222, 239, 228))
@@ -608,7 +608,7 @@ class MainActivity : Activity() {
     private fun styleGlassModeButton(button: Button, active: Boolean) {
         val gold = if (active) Color.argb(255, 255, 224, 145) else Color.argb(210, 190, 205, 184)
         val tint = if (active) Color.argb(132, 205, 164, 76) else Color.argb(86, 105, 170, 150)
-        button.background = glassSurface(tint, gold, 30f)
+        button.background = MatrixCodeGlassDrawable(tint, gold, 30f * resources.displayMetrics.density)
         button.backgroundTintList = null
         button.setTextColor(if (active) Color.rgb(255, 242, 205) else Color.rgb(232, 239, 222))
         button.textSize = 16f
