@@ -1740,6 +1740,15 @@ class MainActivity : Activity() {
                         errors.add("Cloudflare Direct: ${directError.message ?: "регистрация не удалась"}")
                     }
                 }
+                // If this run only returned configs already in the vault, offer those
+                // saved unique variants instead of reporting a false generation failure.
+                if (savedProfiles.isEmpty()) {
+                    savedProfiles.addAll(
+                        SecureProfileVault.list(this)
+                            .filter { it.provider.equals("WARP", true) }
+                            .take(3)
+                    )
+                }
                 require(savedProfiles.isNotEmpty()) {
                     errors.joinToString("\n").ifBlank { "Генератор не выдал совместимых профилей." }
                 }
@@ -1974,7 +1983,7 @@ class MainActivity : Activity() {
         try {
             val mirror = fetchVpnGateMirror()
             val ordered = prioritizeVpnGateServers(
-                mirror.first.distinctBy { it.ip.trim() + "|" + it.host.trim().lowercase() },
+                mirror.first.distinctBy { it.ip.trim() },
                 liveMirrorIps
             ).take(30)
             val matches = ordered.count { it.ip in liveMirrorIps }
@@ -2022,7 +2031,7 @@ class MainActivity : Activity() {
                 val config = fields[configIndex].trim()
                 if (host.isBlank() || !isValidIpv4(ip) || config.isBlank()) null
                 else VpnGateServer(host, ip, country, ping, speed, sessions, score, config)
-            }.distinctBy { it.host + "|" + it.ip }
+            }.distinctBy { it.ip }
                 .sortedWith(compareByDescending<VpnGateServer> { it.score }
                     .thenBy { if (it.ping < 0) Long.MAX_VALUE else it.ping })
             require(servers.isNotEmpty()) { "Официальный каталог не содержит пригодных OpenVPN-конфигураций." }
