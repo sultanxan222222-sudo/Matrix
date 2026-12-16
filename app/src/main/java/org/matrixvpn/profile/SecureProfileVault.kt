@@ -43,6 +43,30 @@ object SecureProfileVault {
                 inspected.format == ImportedVpnProfile.Format.OPENVPN
         ) { "Формат профиля не поддерживается встроенными движками MATRIX." }
 
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val root = try { JSONObject(prefs.getString(ITEMS_KEY, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+        val digest = profileDigest(profileText)
+        // Do not fill the pool with copies of the same relay/config. Older entries
+        // without a digest are decrypted once and compared during migration.
+        val duplicateId = root.keys().asSequence().firstOrNull { existingId ->
+            val existing = root.optJSONObject(existingId) ?: return@firstOrNull false
+            val storedDigest = existing.optString("profileSha256")
+            if (storedDigest.isNotBlank()) storedDigest == digest
+            else decryptProfile(existing)?.let { profileDigest(it) == digest } == true
+        }
+        if (duplicateId != null) {
+            val existing = root.optJSONObject(duplicateId)!!
+            val active = prefs.edit().putString(ACTIVE_KEY, duplicateId)
+            check(active.commit()) { "Не удалось выбрать уже сохранённый профиль." }
+            return SavedVpnProfile(
+                duplicateId,
+                existing.optString("name", name),
+                existing.optString("provider", provider),
+                existing.optString("format", inspected.format.name),
+                existing.optLong("createdAt", 0L)
+            )
+        }
+
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val encrypted = cipher.doFinal(profileText.toByteArray(Charsets.UTF_8))
@@ -55,11 +79,10 @@ object SecureProfileVault {
             .put("provider", safeProvider)
             .put("format", inspected.format.name)
             .put("createdAt", createdAt)
+            .put("profileSha256", digest)
             .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .put("ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
 
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val root = try { JSONObject(prefs.getString(ITEMS_KEY, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
         root.put(id, item)
         if (root.length() > MAX_PROFILES) {
             // Never evict the currently selected profile or the best recent WARP
@@ -134,6 +157,22 @@ object SecureProfileVault {
         if (prefs.getString(ACTIVE_KEY, null) == id) edit.remove(ACTIVE_KEY)
         edit.apply()
     }
+
+    private fun profileDigest(profileText: String): String {
+        val canonical = profileText.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() }.joinToString("\n")
+        val bytes = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun decryptProfile(item: JSONObject): String? = try {
+        val cipher = Cipher.getInstance(CIPHER)
+        val iv = Base64.decode(item.getString("iv"), Base64.NO_WRAP)
+        val ciphertext = Base64.decode(item.getString("ciphertext"), Base64.NO_WRAP)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, iv))
+        String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    } catch (_: Exception) { null }
 
     private fun getOrCreateKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
