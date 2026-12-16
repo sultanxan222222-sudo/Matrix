@@ -496,6 +496,12 @@ class MainActivity : Activity() {
         help.setTextColor(Color.rgb(165, 198, 184))
         help.textSize = 12f
         val density = resources.displayMetrics.density
+        if (isTelevision()) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            menuContent.setPadding((36 * density).toInt(), (28 * density).toInt(),
+                (36 * density).toInt(), (48 * density).toInt())
+            applyTvPresentation(menuContent)
+        }
         val screenRoot = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(2, 9, 8))
             addView(MatrixGlobeView(this@MainActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -585,6 +591,54 @@ class MainActivity : Activity() {
         garlicWorkAnimator?.cancel()
         garlicProfileSelector.close()
         super.onDestroy()
+    }
+
+
+    private fun isTelevision(): Boolean {
+        val manager = packageManager
+        return manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEVISION) ||
+            !manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+    }
+
+    /** Makes every action reachable and clearly visible with a TV remote. */
+    private fun applyTvPresentation(root: ViewGroup) {
+        val density = resources.displayMetrics.density
+        fun visit(group: ViewGroup) {
+            for (index in 0 until group.childCount) {
+                val child = group.getChildAt(index)
+                if (child is Button) {
+                    child.isFocusable = true
+                    child.isFocusableInTouchMode = true
+                    child.minHeight = (76f * density).toInt()
+                    child.textSize = maxOf(child.textSize, 18f)
+                    child.setPadding((22f * density).toInt(), (14f * density).toInt(),
+                        (22f * density).toInt(), (14f * density).toInt())
+                    child.isAllCaps = false
+                    val focusRing = android.graphics.drawable.StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_focused),
+                            GradientDrawable().apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = 18f * density
+                                setColor(Color.argb(24, 0, 255, 110))
+                                setStroke((3f * density).toInt().coerceAtLeast(2), Color.rgb(0, 255, 110))
+                            })
+                        addState(intArrayOf(), GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = 18f * density
+                            setColor(Color.TRANSPARENT)
+                            setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(90, 150, 210, 175))
+                        })
+                    }
+                    child.foreground = focusRing
+                } else if (child is ViewGroup) {
+                    visit(child)
+                }
+            }
+        }
+        visit(root)
+        root.isFocusable = false
+        root.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
     }
 
     private fun roundedPanel(fill: Int, stroke: Int, radiusDp: Float): GradientDrawable =
