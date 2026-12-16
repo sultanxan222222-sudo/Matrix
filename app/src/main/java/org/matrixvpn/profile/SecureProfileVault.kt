@@ -110,8 +110,13 @@ object SecureProfileVault {
     fun list(context: Context): List<SavedVpnProfile> {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val root = try { JSONObject(prefs.getString(ITEMS_KEY, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+        val seenDigests = HashSet<String>()
         return root.keys().asSequence().mapNotNull { id ->
             val item = root.optJSONObject(id) ?: return@mapNotNull null
+            val digest = item.optString("profileSha256").ifBlank {
+                decryptProfile(item)?.let(::profileDigest).orEmpty()
+            }
+            if (digest.isNotBlank() && !seenDigests.add(digest)) return@mapNotNull null
             SavedVpnProfile(
                 id = id,
                 name = item.optString("name", "VPN профиль"),
