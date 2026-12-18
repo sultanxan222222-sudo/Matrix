@@ -52,7 +52,7 @@ object MatrixReleaseUpdater {
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name")
-                if (name.endsWith(".apk", ignoreCase = true)) {
+                if (name.endsWith(".apk", ignoreCase = true) && name.contains("tv", ignoreCase = true)) {
                     apkUrl = asset.optString("browser_download_url").takeIf { it.startsWith("https://") }
                     assetName = name
                     if (apkUrl != null) break
@@ -60,14 +60,11 @@ object MatrixReleaseUpdater {
             }
             val url = apkUrl ?: return null
             val name = assetName ?: return null
-            val current = if (Build.VERSION.SDK_INT >= 28) {
-                context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0).versionCode.toLong()
-            }
-            // A release tag is only offered if its APK actually carries a newer versionCode.
-            return MatrixRelease(tag, version, url, name).takeIf { it.versionName != currentVersionName(context) }
+            val installedVersion = currentVersionName(context)
+            // Compare semantic versions before offering a download; versionCode is
+            // checked again against the actual APK after download.
+            if (compareVersions(version, installedVersion) <= 0) return null
+            return MatrixRelease(tag, version, url, name)
         } finally {
             connection.disconnect()
         }
@@ -75,6 +72,19 @@ object MatrixReleaseUpdater {
 
     private fun currentVersionName(context: Context): String =
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+
+    private fun compareVersions(left: String, right: String): Int {
+        fun parts(value: String) = Regex("\\d+").findAll(value).take(3)
+            .map { it.value.toIntOrNull() ?: 0 }.toList().let { it + List((3 - it.size).coerceAtLeast(0)) { 0 } }
+        val a = parts(left)
+        val b = parts(right)
+        for (i in 0..2) if (a[i] != b[i]) return a[i].compareTo(b[i])
+        return 0
+    }
+
+    @Suppress("DEPRECATION")
+    private fun packageVersionCode(info: android.content.pm.PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
     fun downloadAndInstall(context: Context, release: MatrixRelease): File {
         val folder = File(context.cacheDir, "matrix-updates").apply { mkdirs() }
@@ -115,12 +125,8 @@ object MatrixReleaseUpdater {
             throw IllegalStateException("APK относится к другому приложению.")
         }
         val installed = context.packageManager.getPackageInfo(context.packageName, 0)
-        val newCode = if (Build.VERSION.SDK_INT >= 28) archiveInfo.longVersionCode else {
-            @Suppress("DEPRECATION") archiveInfo.versionCode.toLong()
-        }
-        val oldCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else {
-            @Suppress("DEPRECATION") installed.versionCode.toLong()
-        }
+        val newCode = packageVersionCode(archiveInfo)
+        val oldCode = packageVersionCode(installed)
         if (newCode <= oldCode) {
             apk.delete()
             throw IllegalStateException("В Release нет более новой сборки. Текущая версия уже актуальна.")
