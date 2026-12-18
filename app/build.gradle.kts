@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,7 +14,7 @@ val matrixSigningConfigured = listOf(
 ).all { !it.isNullOrBlank() }
 val matrixReleaseStore = rootProject.file("matrix-release.keystore")
 if (matrixSigningConfigured && !matrixReleaseStore.exists()) {
-    matrixReleaseStore.writeBytes(java.util.Base64.getDecoder().decode(matrixStoreBase64))
+    matrixReleaseStore.writeBytes(Base64.getDecoder().decode(matrixStoreBase64))
 }
 android {
     namespace = "org.matrixvpn"
@@ -24,8 +26,6 @@ android {
         targetSdk = 28
         versionCode = 26
         versionName = "0.9.1-tcl-tv"
-        // TCL Android 9 televisions may expose only the 32-bit ARM userspace.
-        // Ship both ARM ABIs so PackageManager selects the compatible native payload.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
@@ -63,7 +63,6 @@ android {
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
-    // Embedded AmneziaWG backend for supported ARM Android TV devices.
     implementation("com.zaneschepke:amneziawg-android:2.3.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
