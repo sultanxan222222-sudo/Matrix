@@ -114,6 +114,8 @@ class MainActivity : Activity() {
     private var activeProfileName: String = "Нет профиля"
     private var activeProfileProvider: String = "Импорт"
     private var openVpnProfileText: String? = null
+    @Volatile private var selectedHttpProxyHost: String? = null
+    @Volatile private var selectedHttpProxyPort: Int? = null
     private var pendingOpenVpnStart = false
     private var pendingRecoveryReason: String? = null
     private var pendingRecoveryExcludedId: String? = null
@@ -383,9 +385,15 @@ class MainActivity : Activity() {
             text = "VPN ДОБРОВОЛЬЦЕВ • НАЙТИ И ВКЛЮЧИТЬ"
             setOnClickListener { findAndConnectVolunteerVpn() }
         }
-        val httpProxyButton = Button(this).apply {
-            text = "HTTP CONNECT • TCP-прокси"
-            setOnClickListener { configureHttpConnectProxy() }
+        val scanProxyButton = Button(this).apply {
+            text = "СКАНИРОВАТЬ И ИСКАТЬ ПРОКСИ"
+            isAllCaps = false
+            setOnClickListener { scanHttpConnectProxies() }
+        }
+        val enableProxyButton = Button(this).apply {
+            text = "ВКЛЮЧИТЬ ВЫБРАННЫЙ ПРОКСИ"
+            isAllCaps = false
+            setOnClickListener { enableSelectedHttpConnectProxy() }
         }
         val pasteButton = Button(this).apply {
             text = "1. Импорт из буфера телефона"
@@ -437,7 +445,8 @@ class MainActivity : Activity() {
             addView(findVpnButton, menuButtonParams())
             addView(findWireGuardButton, menuButtonParams())
             addView(profilesButton, menuButtonParams())
-            addView(httpProxyButton, menuButtonParams())
+            addView(scanProxyButton, menuButtonParams())
+            addView(enableProxyButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
             // Restore the existing model-management and emergency-stop controls.
             addView(installGarlicButton, menuButtonParams())
@@ -466,7 +475,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
+        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, scanProxyButton, enableProxyButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
             button.background = MatrixCodeGlassDrawable(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
                 Color.argb(92, 170, 205, 175), 20f * resources.displayMetrics.density
@@ -3145,6 +3154,65 @@ class MainActivity : Activity() {
             Thread.sleep(250L)
         }
         return false
+    }
+
+    private fun scanHttpConnectProxies() {
+        status.text = "MATRIX сканирует бесплатные HTTP CONNECT прокси…"
+        Thread {
+            val found = runCatching { PublicHttpConnectProxyScout.discoverAndCheck(12) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (found.isEmpty()) {
+                    status.text = "Рабочие HTTP CONNECT прокси не найдены. Попробуйте позже."
+                    showError("Прокси не найдены", "Открытые прокси часто отключаются. MATRIX проверяет не только порт, но и CONNECT + TLS.")
+                    return@runOnUiThread
+                }
+                val labels = found.map { "${it.displayAddress}  •  ${it.latencyMs} мс" }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Выберите проверенный прокси")
+                    .setMessage("После выбора адрес будет сохранён. Затем нажмите «ВКЛЮЧИТЬ ВЫБРАННЫЙ ПРОКСИ». Публичные прокси недоверенные.")
+                    .setItems(labels) { _, which ->
+                        selectedHttpProxyHost = found[which].host
+                        selectedHttpProxyPort = found[which].port
+                        status.text = "Выбран ${found[which].displayAddress}. Нажмите «ВКЛЮЧИТЬ ВЫБРАННЫЙ ПРОКСИ»."
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun enableSelectedHttpConnectProxy() {
+        val host = selectedHttpProxyHost
+        val port = selectedHttpProxyPort
+        if (host.isNullOrBlank() || port == null) {
+            showError("Сначала найдите прокси", "Нажмите «СКАНИРОВАТЬ И ИСКАТЬ ПРОКСИ» и выберите проверенный адрес.")
+            return
+        }
+        var profile = openVpnProfileText
+        if (profile.isNullOrBlank() && activeProfileId != null) {
+            val stored = SecureProfileVault.load(this, activeProfileId!!)
+            if (stored != null && VpnProfileInspector.inspect(stored).format == ImportedVpnProfile.Format.OPENVPN) profile = stored
+        }
+        if (profile.isNullOrBlank()) {
+            showError("Нужен OpenVPN TCP-профиль", "Импортируйте или выберите OpenVPN TCP-профиль. HTTP CONNECT не работает с UDP-профилями.")
+            return
+        }
+        try {
+            val updated = OpenVpnHttpProxy.apply(profile, host, port)
+            val saved = SecureProfileVault.save(this, "$activeProfileName • HTTP CONNECT".take(72), activeProfileProvider, updated)
+            openVpnProfileText = updated
+            wireGuardConfig = null
+            activeProfileId = saved.id
+            activeProfileName = saved.name
+            activeProfileProvider = saved.provider
+            pendingOpenVpnStart = false
+            SecureProfileVault.setActive(this, saved.id)
+            status.text = "Прокси $host:$port добавлен в отдельный профиль. Запускаю VPN…"
+            refreshModeButtons()
+            onVpnModeClick()
+        } catch (error: Exception) {
+            showError("Не удалось включить прокси", error.message ?: "Проверьте TCP-профиль.")
+        }
     }
 
     private fun configureHttpConnectProxy() {
