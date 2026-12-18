@@ -39,6 +39,7 @@ object MatrixReleaseUpdater {
             setRequestProperty("User-Agent", "MATRIX-TV-Updater")
         }
         try {
+            if (connection.responseCode == HttpURLConnection.HTTP_NOT_FOUND) return null
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException("GitHub вернул HTTP ${connection.responseCode}")
             }
