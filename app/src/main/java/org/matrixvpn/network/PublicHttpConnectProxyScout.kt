@@ -130,11 +130,11 @@ object PublicHttpConnectProxyScout {
 
             // HTTP requires real CRLF line endings. Literal backslash-r/backslash-n
             // made some proxy servers wait forever and caused every probe to fail.
-            val request = (
-                "CONNECT $TEST_HOST:$TEST_PORT HTTP/1.1\\r\\n" +
-                    "Host: $TEST_HOST:$TEST_PORT\\r\\n" +
-                    "Proxy-Connection: Keep-Alive\\r\\n\\r\\n"
-                ).replace("\\\\r", "\\r").replace("\\\\n", "\\n")
+            val crlf = 13.toChar().toString() + 10.toChar()
+            val request =
+                "CONNECT $TEST_HOST:$TEST_PORT HTTP/1.1" + crlf +
+                    "Host: $TEST_HOST:$TEST_PORT" + crlf +
+                    "Proxy-Connection: Keep-Alive" + crlf + crlf
             raw.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
             raw.getOutputStream().flush()
 
