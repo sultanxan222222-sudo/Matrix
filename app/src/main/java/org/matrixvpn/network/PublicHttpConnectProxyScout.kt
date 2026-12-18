@@ -6,6 +6,9 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -29,6 +32,8 @@ object PublicHttpConnectProxyScout {
     private const val MAX_CANDIDATES = 160
     private const val TEST_HOST = "www.cloudflare.com"
     private const val TEST_PORT = 443
+    private const val MAX_PARALLEL_PROBES = 12
+    private const val PROBE_BATCH_TIMEOUT_SECONDS = 28L
 
     // Public community lists; no paid API, account, or subscription is required.
     private val sources = listOf(
@@ -44,12 +49,21 @@ object PublicHttpConnectProxyScout {
             runCatching { downloadCandidates(source) }.getOrDefault(emptyList())
                 .forEach { candidates.add(it) }
         }
-        return candidates.asSequence()
-            .take(MAX_CANDIDATES)
-            .mapNotNull { (host, port) -> probe(host, port) }
-            .sortedBy { it.latencyMs }
-            .take(maxResults)
-            .toList()
+        if (candidates.isEmpty()) return emptyList()
+
+        // Probe concurrently: serial 3s connect + 4s read timeouts for 160
+        // endpoints could otherwise keep the UI waiting for many minutes.
+        val executor = Executors.newFixedThreadPool(MAX_PARALLEL_PROBES)
+        val checked = try {
+            val tasks = candidates.take(MAX_CANDIDATES).map { (host, port) ->
+                Callable { probe(host, port) }
+            }
+            executor.invokeAll(tasks, PROBE_BATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .mapNotNull { future -> runCatching { future.get() }.getOrNull() }
+        } finally {
+            executor.shutdownNow()
+        }
+        return checked.sortedBy { it.latencyMs }.take(maxResults)
     }
 
     /** Parses host:port rows and ignores malformed, credential-bearing and private endpoints. */
@@ -76,7 +90,7 @@ object PublicHttpConnectProxyScout {
             connectTimeout = 8_000
             readTimeout = 8_000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "MATRIX-VPN/0.8")
+            setRequestProperty("User-Agent", "MATRIX-VPN/0.9")
             instanceFollowRedirects = true
         }
         try {
@@ -113,18 +127,23 @@ object PublicHttpConnectProxyScout {
             raw = Socket()
             raw.connect(InetSocketAddress(host, port), 3_000)
             raw.soTimeout = 4_000
-            raw.getOutputStream().write(
-                "CONNECT $TEST_HOST:$TEST_PORT HTTP/1.1\\r\\nHost: $TEST_HOST:$TEST_PORT\\r\\nProxy-Connection: Keep-Alive\\r\\n\\r\\n"
-                    .toByteArray(Charsets.US_ASCII)
-            )
+
+            // HTTP requires real CRLF line endings. Literal backslash-r/backslash-n
+            // made some proxy servers wait forever and caused every probe to fail.
+            val request = (
+                "CONNECT $TEST_HOST:$TEST_PORT HTTP/1.1\\r\\n" +
+                    "Host: $TEST_HOST:$TEST_PORT\\r\\n" +
+                    "Proxy-Connection: Keep-Alive\\r\\n\\r\\n"
+                ).replace("\\\\r", "\\r").replace("\\\\n", "\\n")
+            raw.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
             raw.getOutputStream().flush()
+
             val reader = BufferedReader(InputStreamReader(raw.getInputStream(), Charsets.US_ASCII))
             val status = reader.readLine().orEmpty()
             if (!status.matches(Regex("HTTP/1\\.[01] 200(?: .*)?"))) return null
-            var line: String
             var headerBytes = status.length
             while (true) {
-                line = reader.readLine() ?: return null
+                val line = reader.readLine() ?: return null
                 headerBytes += line.length
                 if (headerBytes > 16_384) return null
                 if (line.isEmpty()) break
