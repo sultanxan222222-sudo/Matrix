@@ -40,6 +40,7 @@ import org.matrixvpn.network.TunnelConnectivityProbe
 import org.matrixvpn.network.DownloadSpeedProbe
 import org.matrixvpn.network.CloudflareWarpRegistrationClient
 import org.matrixvpn.network.PublicHttpConnectProxyScout
+import org.matrixvpn.update.MatrixReleaseUpdater
 import org.matrixvpn.caravan.OpenVpnRouteScout
 import org.matrixvpn.caravan.RelayProbeStatus
 import org.matrixvpn.caravan.RelayProbeTarget
@@ -395,6 +396,11 @@ class MainActivity : Activity() {
             isAllCaps = false
             setOnClickListener { enableSelectedHttpConnectProxy() }
         }
+        val updateButton = Button(this).apply {
+            text = "ПРОВЕРИТЬ ОБНОВЛЕНИЯ MATRIX"
+            isAllCaps = false
+            setOnClickListener { checkMatrixUpdates() }
+        }
         val pasteButton = Button(this).apply {
             text = "1. Импорт из буфера телефона"
             setOnClickListener { importFromClipboard() }
@@ -447,6 +453,7 @@ class MainActivity : Activity() {
             addView(profilesButton, menuButtonParams())
             addView(scanProxyButton, menuButtonParams())
             addView(enableProxyButton, menuButtonParams())
+            addView(updateButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
             // Restore the existing model-management and emergency-stop controls.
             addView(installGarlicButton, menuButtonParams())
@@ -475,7 +482,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, scanProxyButton, enableProxyButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
+        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, scanProxyButton, enableProxyButton, updateButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
             button.background = MatrixCodeGlassDrawable(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
                 Color.argb(92, 170, 205, 175), 20f * resources.displayMetrics.density
@@ -3154,6 +3161,49 @@ class MainActivity : Activity() {
             Thread.sleep(250L)
         }
         return false
+    }
+
+    private fun checkMatrixUpdates() {
+        status.text = "MATRIX проверяет GitHub Releases…"
+        Thread {
+            val result = runCatching { MatrixReleaseUpdater.checkLatest(this) }
+            runOnUiThread {
+                val release = result.getOrNull()
+                if (result.isFailure) {
+                    showError("Не удалось проверить обновления", result.exceptionOrNull()?.message ?: "Проверьте подключение к интернету.")
+                    return@runOnUiThread
+                }
+                if (release == null) {
+                    status.text = "MATRIX: опубликованных обновлений пока нет."
+                    AlertDialog.Builder(this)
+                        .setTitle("MATRIX обновлён")
+                        .setMessage("В репозитории пока нет опубликованного APK с новой версией.")
+                        .setPositiveButton("Понятно", null)
+                        .show()
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Доступно обновление MATRIX")
+                    .setMessage("Версия ${release.versionName} найдена в нашем GitHub-репозитории. Скачать и передать установку Android?")
+                    .setPositiveButton("Скачать и установить") { _, _ ->
+                        status.text = "MATRIX скачивает обновление…"
+                        Thread {
+                            val downloaded = runCatching { MatrixReleaseUpdater.downloadAndInstall(this, release) }
+                            runOnUiThread {
+                                downloaded.onSuccess { apk ->
+                                    status.text = "APK загружен. Передаю установку Android…"
+                                    runCatching { MatrixReleaseUpdater.requestInstall(this, apk) }
+                                        .onFailure { showError("Установка обновления", it.message ?: "Android не запустил установщик.") }
+                                }.onFailure {
+                                    showError("Не удалось скачать обновление", it.message ?: "Ошибка загрузки APK.")
+                                }
+                            }
+                        }.start()
+                    }
+                    .setNegativeButton("Позже", null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun scanHttpConnectProxies() {
