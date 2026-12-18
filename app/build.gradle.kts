@@ -16,15 +16,17 @@ if (matrixSigningConfigured && !matrixReleaseStore.exists()) {
 }
 android {
     namespace = "org.matrixvpn"
-    compileSdk = 36
+    compileSdk = 35
     ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId = "org.matrixvpn.tv"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 25
-        versionName = "0.9.0-tv-lite"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        targetSdk = 28
+        versionCode = 26
+        versionName = "0.9.1-tcl-tv"
+        // TCL Android 9 televisions may expose only the 32-bit ARM userspace.
+        // Ship both ARM ABIs so PackageManager selects the compatible native payload.
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
         }
@@ -61,8 +63,7 @@ android {
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
-    // Embeddable AmneziaWG tunnel library; supports AWG configuration extensions
-    // while retaining the WireGuard Android backend/config API used by MATRIX.
+    // Embedded AmneziaWG backend for supported ARM Android TV devices.
     implementation("com.zaneschepke:amneziawg-android:2.3.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
