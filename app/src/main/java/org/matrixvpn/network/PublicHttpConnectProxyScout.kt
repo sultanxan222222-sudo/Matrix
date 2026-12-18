@@ -29,7 +29,7 @@ data class WorkingHttpProxy(
 
 object PublicHttpConnectProxyScout {
     private const val MAX_SOURCE_BYTES = 2 * 1024 * 1024
-    private const val MAX_CANDIDATES = 160
+    private const val MAX_CANDIDATES = 360
     private const val TEST_HOST = "www.cloudflare.com"
     private const val TEST_PORT = 443
     private const val MAX_PARALLEL_PROBES = 12
@@ -37,17 +37,23 @@ object PublicHttpConnectProxyScout {
 
     // Public community lists; no paid API, account, or subscription is required.
     private val sources = listOf(
+        // HTTP-only feeds. The old /proxies/all/ feed was mostly SOCKS5,
+        // which this HTTP CONNECT scanner cannot use.
+        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
         "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
-        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt"
+        "https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt",
+        "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt"
     )
 
     fun discoverAndCheck(maxResults: Int = 12): List<WorkingHttpProxy> {
         require(maxResults in 1..30)
         val candidates = linkedSetOf<Pair<String, Int>>()
+        val sourceReport = mutableListOf<String>()
         for (source in sources) {
             if (candidates.size >= MAX_CANDIDATES) break
-            runCatching { downloadCandidates(source) }.getOrDefault(emptyList())
-                .forEach { candidates.add(it) }
+            val fromSource = runCatching { downloadCandidates(source) }.getOrDefault(emptyList())
+            sourceReport += "${source.substringAfter("raw.githubusercontent.com/").take(48)}=${fromSource.size}"
+            fromSource.take(120).forEach { candidates.add(it) }
         }
         if (candidates.isEmpty()) return emptyList()
 
