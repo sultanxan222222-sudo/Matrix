@@ -2,6 +2,18 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val matrixStoreBase64 = System.getenv("MATRIX_KEYSTORE_BASE64")
+val matrixStorePassword = System.getenv("MATRIX_KEYSTORE_PASSWORD")
+val matrixKeyAlias = System.getenv("MATRIX_KEY_ALIAS")
+val matrixKeyPassword = System.getenv("MATRIX_KEY_PASSWORD")
+val matrixSigningConfigured = listOf(
+    matrixStoreBase64, matrixStorePassword, matrixKeyAlias, matrixKeyPassword
+).all { !it.isNullOrBlank() }
+val matrixReleaseStore = rootProject.file("matrix-release.keystore")
+if (matrixSigningConfigured && !matrixReleaseStore.exists()) {
+    matrixReleaseStore.writeBytes(java.util.Base64.getDecoder().decode(matrixStoreBase64))
+}
 android {
     namespace = "org.matrixvpn"
     compileSdk = 36
@@ -10,13 +22,29 @@ android {
         applicationId = "org.matrixvpn.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.8.9-tv-lite"
+        versionCode = 25
+        versionName = "0.9.0-tv-lite"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    signingConfigs {
+        if (matrixSigningConfigured) {
+            create("release") {
+                storeFile = matrixReleaseStore
+                storePassword = matrixStorePassword
+                keyAlias = matrixKeyAlias
+                keyPassword = matrixKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            if (matrixSigningConfigured) signingConfig = signingConfigs.getByName("release")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
