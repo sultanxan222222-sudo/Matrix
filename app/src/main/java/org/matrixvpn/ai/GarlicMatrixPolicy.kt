@@ -10,12 +10,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Private MATRIX policy adapter backed by the original Garlic Qwen3.5 engine.
+ * On-demand MATRIX policy adapter backed by the local Garlic Qwen3.5 engine.
  *
- * This is an internal network-policy component: it has no chat UI, voice path or
- * external model API. It accepts only the small aggregate observation JSON prepared
- * by the VPN controller. Its output is still untrusted and must be validated by
- * MATRIX before any candidate VPN profile is probed or activated.
+ * The model is deliberately not kept resident. Each chat/assessment creates a native
+ * engine for that single operation and closes it in finally, releasing the CPU pool,
+ * tokenizer allocations and OpenCL/Vulkan resources before the future is completed.
  */
 class GarlicMatrixPolicy(
     context: Context,
@@ -23,34 +22,25 @@ class GarlicMatrixPolicy(
 ) : Closeable {
     private val appContext = context.applicationContext
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "matrix-garlic-policy").apply { isDaemon = true }
+        Thread(task, "matrix-garlic-on-demand").apply { isDaemon = true }
     }
     private val closed = AtomicBoolean(false)
-    @Volatile private var nativeHandle: Long = 0L
+    @Volatile private var prepared = false
 
+    /**
+     * Prepares the app-private model location and native libraries only.
+     * It does NOT load model weights or reserve RAM/GPU memory.
+     */
     fun initialize(): CompletableFuture<InitializationResult> = submit {
-        check(nativeHandle == 0L) { "Garlic MATRIX policy is already initialized." }
         require(modelDirectory.isDirectory || modelDirectory.mkdirs()) {
             "Cannot create private model directory."
         }
         require(modelDirectory.usableSpace > 600L * 1024L * 1024L) {
             "Для распаковки встроенной модели Garlic нужно не менее 600 МиБ свободного места."
         }
-
-        // The APK contains the model index, tokenizer, Qwen weights and compiled Garlic
-        // SPIR-V module. JNI installs those packaged assets into app-private storage and
-        // performs a real Qwen token-pass smoke test before returning a non-zero handle.
         System.loadLibrary("OpenCL")
         System.loadLibrary("matrix_garlic")
-        val handle = nativeCreate(appContext.assets, modelDirectory.absolutePath)
-        if (handle == 0L) {
-            val nativeReason = runCatching { nativeGetLastError() }.getOrNull()?.takeIf(String::isNotBlank)
-            throw IllegalStateException(
-                nativeReason
-                    ?: "Garlic could not initialize. Check the model pack and Vulkan/OpenCL runtime."
-            )
-        }
-        nativeHandle = handle
+        prepared = true
         InitializationResult(
             ready = true,
             modelDirectory = modelDirectory.absolutePath,
@@ -58,28 +48,36 @@ class GarlicMatrixPolicy(
         )
     }
 
-    /**
-     * Evaluates a pre-filtered snapshot. Returns an untrusted recommendation that may request connection or failover to one
-     * candidate supplied by MATRIX. The caller must validate the JSON against its candidate
-     * allowlist and stop-latch generation before changing any tunnel state.
-     */
+    /** One bounded policy decision; the native engine is destroyed before completion. */
     fun assess(observationJson: String): CompletableFuture<String> = submit {
         require(observationJson.isNotBlank() && observationJson.length <= 64 * 1024) {
             "Network observation is empty or too large."
         }
-        val handle = nativeHandle
-        check(handle != 0L) { "Garlic MATRIX policy is not initialized." }
-        nativeEvaluate(handle, observationJson)
+        withEngine { handle -> nativeEvaluate(handle, observationJson) }
     }
 
-    /** Runs one bounded, text-only turn through the on-device Garlic model. */
+    /** One bounded chat turn; no Garlic model remains resident after the answer. */
     fun chat(message: String): CompletableFuture<String> = submit {
         require(message.isNotBlank() && message.length <= 6000) {
             "Сообщение пустое или слишком длинное."
         }
-        val handle = nativeHandle
-        check(handle != 0L) { "Garlic MATRIX policy is not initialized." }
-        nativeChat(handle, message)
+        withEngine { handle -> nativeChat(handle, message) }
+    }
+
+    private fun <T> withEngine(action: (Long) -> T): T {
+        check(prepared) { "Garlic MATRIX policy is not prepared." }
+        val handle = nativeCreate(appContext.assets, modelDirectory.absolutePath)
+        check(handle != 0L) {
+            val reason = runCatching { nativeGetLastError() }.getOrNull()?.takeIf(String::isNotBlank)
+            reason ?: "Garlic could not initialize. Check the model pack and Vulkan/OpenCL runtime."
+        }
+        return try {
+            action(handle)
+        } finally {
+            // nativeClose drains the OpenCL queue, releases GPU objects, frees the
+            // model pool/tokenizer and destroys the per-request engine.
+            nativeClose(handle)
+        }
     }
 
     private fun <T> submit(action: () -> T): CompletableFuture<T> {
@@ -107,18 +105,10 @@ class GarlicMatrixPolicy(
     }
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        // Do not block Android's UI thread while a model token is being computed.
-        // The single-thread executor drains any in-flight assessment before closing JNI.
-        try {
-            executor.execute {
-                val handle = nativeHandle
-                nativeHandle = 0L
-                if (handle != 0L) nativeClose(handle)
-            }
+        if (closed.compareAndSet(false, true)) {
+            // The executor serializes requests. An in-flight answer is allowed to finish
+            // and its finally block releases Garlic before the worker terminates.
             executor.shutdown()
-        } catch (_: RuntimeException) {
-            executor.shutdownNow()
         }
     }
 
