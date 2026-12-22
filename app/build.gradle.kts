@@ -16,22 +16,29 @@ val matrixReleaseStore = rootProject.file("matrix-release.keystore")
 if (matrixSigningConfigured && !matrixReleaseStore.exists()) {
     matrixReleaseStore.writeBytes(Base64.getDecoder().decode(matrixStoreBase64))
 }
+
 android {
     namespace = "org.matrixvpn"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
+
     defaultConfig {
         applicationId = "org.matrixvpn.tv"
         minSdk = 26
         targetSdk = 28
-        versionCode = 26
-        versionName = "0.9.1-tcl-tv"
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
-        externalNativeBuild {
-            cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
+        versionCode = 27
+        versionName = "0.9.2-tcl-tv-lite"
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    // The full Garlic AI implementation is deliberately excluded from the TCL TV Lite APK.
+    // The small compatibility bridge lives outside org/matrixvpn/ai so it remains compiled.
+    sourceSets {
+        getByName("main").java.exclude("org/matrixvpn/ai/**")
+    }
+
     signingConfigs {
         if (matrixSigningConfigured) {
             create("release") {
@@ -42,25 +49,22 @@ android {
             }
         }
     }
+
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
             if (matrixSigningConfigured) signingConfig = signingConfigs.getByName("release")
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
 }
+
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.zaneschepke:amneziawg-android:2.3.7")
