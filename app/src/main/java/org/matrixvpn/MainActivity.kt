@@ -418,14 +418,35 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(8, 12, 8, 12)
         }
+        val primaryOrbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(4, 8, 4, 8)
+            addView(connectButton, LinearLayout.LayoutParams(0, (122 * resources.displayMetrics.density).toInt(), 1f).apply {
+                marginEnd = (12 * resources.displayMetrics.density).toInt()
+            })
+            addView(warpModeButton, LinearLayout.LayoutParams(0, (122 * resources.displayMetrics.density).toInt(), 1f).apply {
+                marginStart = (12 * resources.displayMetrics.density).toInt()
+            })
+        }
+        val utilityOrbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 10, 0, 4)
+            addView(findWireGuardButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
+            addView(findVpnButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
+            addView(scanProxyButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
+            addView(enableProxyButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
+        }
         val modePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             setPadding(18, 12, 18, 18)
-            background = glassSurface(Color.argb(62, 160, 255, 220), Color.argb(145, 235, 202, 128), 30f)
-            elevation = 12f * resources.displayMetrics.density
+            background = glassSurface(Color.argb(70, 105, 205, 180), Color.argb(175, 235, 202, 128), 34f)
+            elevation = 14f * resources.displayMetrics.density
             addView(modeHeading)
-            addView(warpModeButton, menuButtonParams())
-            addView(connectButton, menuButtonParams())
+            addView(primaryOrbRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(utilityOrbRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -442,11 +463,7 @@ class MainActivity : Activity() {
             background = glassSurface(Color.argb(30, 130, 205, 175), Color.argb(78, 135, 175, 145), 26f)
             addView(pasteButton, menuButtonParams())
             addView(importButton, menuButtonParams())
-            addView(findVpnButton, menuButtonParams())
-            addView(findWireGuardButton, menuButtonParams())
             addView(profilesButton, menuButtonParams())
-            addView(scanProxyButton, menuButtonParams())
-            addView(enableProxyButton, menuButtonParams())
             addView(updateButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
             // Restore the existing model-management and emergency-stop controls.
@@ -474,7 +491,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, scanProxyButton, enableProxyButton, updateButton, recoveryButton).forEachIndexed { index, button ->
+        listOf(importButton, pasteButton, profilesButton, updateButton, recoveryButton).forEachIndexed { index, button ->
             button.background = MatrixCodeGlassDrawable(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
                 Color.argb(92, 170, 205, 175), 20f * resources.displayMetrics.density
@@ -491,6 +508,10 @@ class MainActivity : Activity() {
             button.stateListAnimator = null
             button.setShadowLayer(3f, 0f, 1f, Color.argb(95, 95, 235, 175))
         }
+        styleOrbButton(findWireGuardButton, 92, Color.rgb(80, 190, 155))
+        styleOrbButton(findVpnButton, 92, Color.rgb(75, 145, 225))
+        styleOrbButton(scanProxyButton, 92, Color.rgb(85, 180, 215))
+        styleOrbButton(enableProxyButton, 92, Color.rgb(205, 165, 85))
         emergencyStopButton.background = glassSurface(Color.argb(145, 120, 25, 32), Color.argb(220, 230, 105, 105), 18f)
         emergencyStopButton.backgroundTintList = null
         emergencyStopButton.setTextColor(Color.rgb(255, 225, 220))
@@ -670,19 +691,50 @@ class MainActivity : Activity() {
         }
 
     private fun styleGlassModeButton(button: Button, active: Boolean) {
-        val gold = if (active) Color.argb(255, 255, 224, 145) else Color.argb(210, 190, 205, 184)
-        val tint = if (active) Color.argb(132, 205, 164, 76) else Color.argb(86, 105, 170, 150)
-        button.background = MatrixCodeGlassDrawable(tint, gold, 30f * resources.displayMetrics.density)
+        val density = resources.displayMetrics.density
+        val gold = if (active) Color.rgb(255, 230, 160) else Color.rgb(205, 220, 210)
+        val fill = if (active) Color.argb(225, 133, 103, 45) else Color.argb(178, 18, 68, 61)
+        button.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.argb(235, 220, 255, 242), fill, Color.argb(210, 8, 28, 38))
+        ).apply {
+            shape = GradientDrawable.OVAL
+            setStroke((if (active) 3f else 1.6f).times(density).toInt().coerceAtLeast(1), gold)
+        }
         button.backgroundTintList = null
-        button.setTextColor(if (active) Color.rgb(255, 242, 205) else Color.rgb(232, 239, 222))
-        button.textSize = 16f
+        button.setTextColor(if (active) Color.rgb(255, 248, 220) else Color.rgb(232, 250, 243))
+        button.textSize = 15f
         button.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        button.minHeight = (64 * resources.displayMetrics.density).toInt()
+        button.minHeight = (112 * density).toInt()
         button.minWidth = 0
-        button.setPadding(12, 2, 12, 2)
-        button.elevation = if (active) 22f * resources.displayMetrics.density else 12f * resources.displayMetrics.density
+        button.setPadding(8, 8, 8, 8)
+        button.gravity = Gravity.CENTER
+        button.elevation = if (active) 24f * density else 13f * density
         button.stateListAnimator = null
-        button.setShadowLayer(if (active) 22f else 9f, 0f, 0f, if (active) Color.rgb(255, 204, 105) else Color.rgb(108, 210, 175))
+        button.setShadowLayer(if (active) 24f else 10f, 0f, 0f, if (active) Color.rgb(255, 204, 105) else Color.rgb(108, 210, 175))
+    }
+
+    private fun styleOrbButton(button: Button, diameterDp: Int, accent: Int) {
+        val density = resources.displayMetrics.density
+        button.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.argb(225, 210, 248, 237), Color.argb(175, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.argb(215, 8, 28, 38))
+        ).apply {
+            shape = GradientDrawable.OVAL
+            setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.argb(225, 210, 232, 220))
+        }
+        button.backgroundTintList = null
+        button.setTextColor(Color.WHITE)
+        button.textSize = 10f
+        button.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        button.minWidth = 0
+        button.minHeight = 0
+        button.setPadding(4, 5, 4, 5)
+        button.gravity = Gravity.CENTER
+        button.elevation = 13f * density
+        button.stateListAnimator = null
+        button.setShadowLayer(9f, 0f, 0f, accent)
+        button.isAllCaps = false
     }
 
     private fun refreshModeButtons() {
@@ -3200,26 +3252,23 @@ class MainActivity : Activity() {
     }
 
     private fun scanHttpConnectProxies() {
-        status.text = "MATRIX сканирует бесплатные HTTP CONNECT прокси…"
+        scanProxyButton.isEnabled = false
+        scanProxyButton.text = "ПОИСК…"
+        status.text = "MATRIX загружает бесплатные прокси и проверяет CONNECT + TLS…"
         Thread {
             val found = runCatching { PublicHttpConnectProxyScout.discoverAndCheck(12) }.getOrDefault(emptyList())
             runOnUiThread {
-                if (found.isEmpty()) {
+                scanProxyButton.isEnabled = true
+                scanProxyButton.text = "ПРОКСИ\nСКАЧАТЬ"
+                val fastest = found.firstOrNull()
+                if (fastest == null) {
                     status.text = "Рабочие HTTP CONNECT прокси не найдены. Попробуйте позже."
-                    showError("Прокси не найдены", "Открытые прокси часто отключаются. MATRIX проверяет не только порт, но и CONNECT + TLS.")
+                    showError("Прокси не найдены", "MATRIX скачал открытые списки и проверил HTTP CONNECT + TLS. Сейчас доступных адресов нет.")
                     return@runOnUiThread
                 }
-                val labels = found.map { "${it.displayAddress}  •  ${it.latencyMs} мс" }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("Выберите проверенный прокси")
-                    .setMessage("После выбора адрес будет сохранён. Затем нажмите «ВКЛЮЧИТЬ ВЫБРАННЫЙ ПРОКСИ». Публичные прокси недоверенные.")
-                    .setItems(labels) { _, which ->
-                        selectedHttpProxyHost = found[which].host
-                        selectedHttpProxyPort = found[which].port
-                        status.text = "Выбран ${found[which].displayAddress}. Нажмите «ВКЛЮЧИТЬ ВЫБРАННЫЙ ПРОКСИ»."
-                    }
-                    .setNegativeButton("Отмена", null)
-                    .show()
+                selectedHttpProxyHost = fastest.host
+                selectedHttpProxyPort = fastest.port
+                status.text = "Прокси загружен и проверен: ${fastest.displayAddress} • ${fastest.latencyMs} мс. Нажмите «ПРОКСИ ПОДКЛЮЧИТЬ»."
             }
         }.start()
     }
