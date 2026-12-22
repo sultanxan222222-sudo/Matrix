@@ -100,6 +100,7 @@ class MainActivity : Activity() {
     private lateinit var networkStatus: TextView
     private lateinit var connectButton: Button
     private lateinit var warpModeButton: Button
+    private lateinit var proxyScanActionButton: Button
     private lateinit var networkWatcher: NetworkWatcher
     private val pickProfileRequest = 4102
     private val vpnPermissionRequest = 4103
@@ -395,6 +396,7 @@ class MainActivity : Activity() {
             isAllCaps = false
             setOnClickListener { enableSelectedHttpConnectProxy() }
         }
+        proxyScanActionButton = scanProxyButton
         val updateButton = Button(this).apply {
             text = "ПРОВЕРИТЬ ОБНОВЛЕНИЯ MATRIX"
             isAllCaps = false
@@ -3254,14 +3256,14 @@ class MainActivity : Activity() {
     }
 
     private fun scanHttpConnectProxies() {
-        scanProxyButton.isEnabled = false
-        scanProxyButton.text = "ПОИСК…"
+        proxyScanActionButton.isEnabled = false
+        proxyScanActionButton.text = "ПОИСК…"
         status.text = "MATRIX загружает бесплатные прокси и проверяет CONNECT + TLS…"
         Thread {
             val found = runCatching { PublicHttpConnectProxyScout.discoverAndCheck(12) }.getOrDefault(emptyList())
             runOnUiThread {
-                scanProxyButton.isEnabled = true
-                scanProxyButton.text = "ПРОКСИ\nСКАЧАТЬ"
+                proxyScanActionButton.isEnabled = true
+                proxyScanActionButton.text = "ПРОКСИ\nСКАЧАТЬ"
                 val fastest = found.firstOrNull()
                 if (fastest == null) {
                     status.text = "Рабочие HTTP CONNECT прокси не найдены. Попробуйте позже."
