@@ -34,17 +34,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // The full Garlic AI implementation is deliberately excluded from the TCL TV Lite APK.
-    // The small compatibility bridge lives outside org/matrixvpn/ai so it remains compiled.
-    sourceSets {
-        getByName("main") {
-            java.filter.exclude("org/matrixvpn/ai/**")
-        }
-        getByName("test") {
-            java.exclude("org/matrixvpn/ai/**")
-        }
-    }
-
     signingConfigs {
         if (matrixSigningConfigured) {
             create("release") {
