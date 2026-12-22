@@ -304,7 +304,7 @@ class MainActivity : Activity() {
         val connectionHeading = sectionHeading("СОСТОЯНИЕ СОЕДИНЕНИЯ")
         val helpHeading = sectionHeading("СПРАВКА")
         status = TextView(this).apply {
-            text = "MATRIX GLASS  •  0.9.0\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
+            text = "MATRIX TV LITE  •  0.9.2\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
             textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -318,8 +318,7 @@ class MainActivity : Activity() {
             setPadding(8, 8, 8, 12)
         }
         val modeHeading = sectionHeading("РЕЖИМ ПОДКЛЮЧЕНИЯ")
-        val aiHeading = sectionHeading("ОТДЕЛЬНОЕ УПРАВЛЕНИЕ MATRIX AI")
-        warpModeButton = Button(this).apply {
+                warpModeButton = Button(this).apply {
             text = "WARP  •  ВКЛЮЧИТЬ"
             isAllCaps = false
             textSize = 17f
@@ -335,7 +334,7 @@ class MainActivity : Activity() {
             setOnClickListener { fetchFreeWarpProfile(autoConnect = true) }
         }
         val profilesButton = Button(this).apply {
-            text = "Мои профили • умный выбор"
+            text = "Мои профили • выбор вручную"
             setOnClickListener { showProfilePoolDialog() }
         }
         val recoveryButton = Button(this).apply {
@@ -414,7 +413,7 @@ class MainActivity : Activity() {
             setOnClickListener { onVpnModeClick() }
         }
         val help = TextView(this).apply {
-            text = "WARP и VPN имеют отдельные кнопки управления. WARP использует встроенный AmneziaWG, а OpenVPN — встроенный OpenVPN 3 Core с Android VpnService. Профили зашифрованы Android Keystore. VPN Gate управляется добровольцами; не используйте такие узлы для конфиденциальных данных."
+            text = "Облегчённая сборка для TCL Android TV. WARP и VPN управляются отдельно: WARP использует AmneziaWG, а OpenVPN — встроенный OpenVPN 3 Core. Профили защищены Android Keystore. Локальная AI-модель и её фоновые процессы удалены из TV Lite."
             textSize = 13f
             gravity = Gravity.CENTER
             setPadding(8, 12, 8, 12)
@@ -427,11 +426,6 @@ class MainActivity : Activity() {
             addView(modeHeading)
             addView(warpModeButton, menuButtonParams())
             addView(connectButton, menuButtonParams())
-            addView(aiHeading)
-            addView(garlicStatus, menuButtonParams())
-            addView(garlicActivityIndicator, menuButtonParams())
-            addView(aiPowerButton, menuButtonParams())
-            addView(aiChatButton, menuButtonParams())
         }
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -456,8 +450,6 @@ class MainActivity : Activity() {
             addView(updateButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
             // Restore the existing model-management and emergency-stop controls.
-            addView(installGarlicButton, menuButtonParams())
-            addView(emergencyStopButton, menuButtonParams())
         }
         val menuContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -482,7 +474,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, scanProxyButton, enableProxyButton, updateButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
+        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, scanProxyButton, enableProxyButton, updateButton, recoveryButton).forEachIndexed { index, button ->
             button.background = MatrixCodeGlassDrawable(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
                 Color.argb(92, 170, 205, 175), 20f * resources.displayMetrics.density
@@ -561,8 +553,9 @@ class MainActivity : Activity() {
             openVpnState == MatrixVpnService.STATE_CONNECTED ||
             openVpnState == MatrixVpnService.STATE_DISCONNECTING
         restoreSavedProfile()
-        restoreGarlicAutopilotState()
-        initializeInstalledGarlicModel()
+        garlicRunToken = garlicProfileSelector.restoreAutopilot()
+        garlicStatus.text = "MATRIX AI отключён в облегчённой TV-сборке."
+        garlicActivityIndicator.text = "● AI ОТКЛЮЧЁН"
     }
 
     override fun onStart() {
