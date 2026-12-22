@@ -38,6 +38,7 @@ android {
     // The small compatibility bridge lives outside org/matrixvpn/ai so it remains compiled.
     sourceSets {
         getByName("main").java.exclude("org/matrixvpn/ai/**")
+        getByName("test").java.exclude("org/matrixvpn/ai/**")
     }
 
     signingConfigs {
