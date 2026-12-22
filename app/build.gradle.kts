@@ -19,7 +19,8 @@ if (matrixSigningConfigured && !matrixReleaseStore.exists()) {
 
 android {
     namespace = "org.matrixvpn"
-    compileSdk = 35
+    // Compile against SDK 36 for current AndroidX metadata; targetSdk remains 28 for TCL Android 9.
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "org.matrixvpn.tv"
