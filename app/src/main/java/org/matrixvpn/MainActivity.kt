@@ -3281,7 +3281,7 @@ class MainActivity : Activity() {
         val host = selectedHttpProxyHost
         val port = selectedHttpProxyPort
         if (host.isNullOrBlank() || port == null) {
-            showError("Сначала найдите прокси", "Нажмите «СКАНИРОВАТЬ И ИСКАТЬ ПРОКСИ» и выберите проверенный адрес.")
+            showError("Сначала скачайте прокси", "Нажмите маленький круг «ПРОКСИ СКАЧАТЬ». MATRIX сам найдёт и проверит доступные адреса.")
             return
         }
         var profile = openVpnProfileText
