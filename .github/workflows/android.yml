@@ -84,6 +84,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Exclude Garlic AI sources from TCL TV Lite
+        if: startsWith(github.ref, 'refs/heads/tv/')
+        run: |
+          set -euxo pipefail
+          rm -rf app/src/main/java/org/matrixvpn/ai
+          test -f app/src/main/java/org/matrixvpn/tvcompat/GarlicCompatibility.kt
+          if find app/src/main -type f | grep -E '/org/matrixvpn/ai/'; then
+            echo "Garlic AI sources remain in the TV build tree" >&2
+            exit 1
+          fi
       - name: Build and run unit tests
         run: gradle testDebugUnitTest assembleDebug
       - name: Verify both embedded OpenVPN native libraries are packaged
