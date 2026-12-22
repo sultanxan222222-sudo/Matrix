@@ -89,6 +89,7 @@ jobs:
         run: |
           set -euxo pipefail
           rm -rf app/src/main/java/org/matrixvpn/ai
+          rm -rf app/src/test/java/org/matrixvpn/ai
           test -f app/src/main/java/org/matrixvpn/tvcompat/GarlicCompatibility.kt
           if find app/src/main -type f | grep -E '/org/matrixvpn/ai/'; then
             echo "Garlic AI sources remain in the TV build tree" >&2
