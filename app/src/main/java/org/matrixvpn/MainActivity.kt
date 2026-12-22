@@ -319,7 +319,7 @@ class MainActivity : Activity() {
         }
         val modeHeading = sectionHeading("РЕЖИМ ПОДКЛЮЧЕНИЯ")
                 warpModeButton = Button(this).apply {
-            text = "WARP  •  ВКЛЮЧИТЬ"
+            text = "WARP\nВКЛЮЧИТЬ"
             isAllCaps = false
             textSize = 17f
             minHeight = (76 * resources.displayMetrics.density).toInt()
@@ -330,7 +330,7 @@ class MainActivity : Activity() {
             setOnClickListener { chooseVpnProfile() }
         }
         val findWireGuardButton = Button(this).apply {
-            text = "AMNEZIA WARP • СОЗДАТЬ И ВКЛЮЧИТЬ"
+            text = "WARP\nСОЗДАТЬ"
             setOnClickListener { fetchFreeWarpProfile(autoConnect = true) }
         }
         val profilesButton = Button(this).apply {
@@ -382,16 +382,16 @@ class MainActivity : Activity() {
             setOnClickListener { emergencyStopAiAndVpn() }
         }
         val findVpnButton = Button(this).apply {
-            text = "VPN ДОБРОВОЛЬЦЕВ • НАЙТИ И ВКЛЮЧИТЬ"
+            text = "VPN\nНАЙТИ"
             setOnClickListener { findAndConnectVolunteerVpn() }
         }
         val scanProxyButton = Button(this).apply {
-            text = "СКАНИРОВАТЬ И ИСКАТЬ ПРОКСИ"
+            text = "ПРОКСИ\nСКАЧАТЬ"
             isAllCaps = false
             setOnClickListener { scanHttpConnectProxies() }
         }
         val enableProxyButton = Button(this).apply {
-            text = "ВКЛЮЧИТЬ ВЫБРАННЫЙ ПРОКСИ"
+            text = "ПРОКСИ\nВКЛЮЧИТЬ"
             isAllCaps = false
             setOnClickListener { enableSelectedHttpConnectProxy() }
         }
@@ -405,7 +405,7 @@ class MainActivity : Activity() {
             setOnClickListener { importFromClipboard() }
         }
         connectButton = Button(this).apply {
-            text = "VPN  •  НАЙТИ / ВКЛЮЧИТЬ"
+            text = "VPN\nВКЛЮЧИТЬ"
             isEnabled = true
             isAllCaps = false
             textSize = 17f
@@ -422,10 +422,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(4, 8, 4, 8)
-            addView(connectButton, LinearLayout.LayoutParams(0, (122 * resources.displayMetrics.density).toInt(), 1f).apply {
+            val orbSize = (122 * resources.displayMetrics.density).toInt()
+            addView(connectButton, LinearLayout.LayoutParams(orbSize, orbSize).apply {
                 marginEnd = (12 * resources.displayMetrics.density).toInt()
             })
-            addView(warpModeButton, LinearLayout.LayoutParams(0, (122 * resources.displayMetrics.density).toInt(), 1f).apply {
+            addView(warpModeButton, LinearLayout.LayoutParams(orbSize, orbSize).apply {
                 marginStart = (12 * resources.displayMetrics.density).toInt()
             })
         }
@@ -433,10 +434,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(0, 10, 0, 4)
-            addView(findWireGuardButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
-            addView(findVpnButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
-            addView(scanProxyButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
-            addView(enableProxyButton, LinearLayout.LayoutParams(0, (92 * resources.displayMetrics.density).toInt(), 1f))
+            val smallOrbSize = (92 * resources.displayMetrics.density).toInt()
+            addView(findWireGuardButton, LinearLayout.LayoutParams(smallOrbSize, smallOrbSize))
+            addView(findVpnButton, LinearLayout.LayoutParams(smallOrbSize, smallOrbSize))
+            addView(scanProxyButton, LinearLayout.LayoutParams(smallOrbSize, smallOrbSize))
+            addView(enableProxyButton, LinearLayout.LayoutParams(smallOrbSize, smallOrbSize))
         }
         val modePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -767,15 +769,15 @@ class MainActivity : Activity() {
             return
         }
         warpModeButton.text = when {
-            warpActive -> "WARP  •  ОТКЛЮЧИТЬ\n$activeProfileName"
-            activeProfileProvider.equals("WARP", true) && activeProfileName != "Нет профиля" -> "WARP  •  ВКЛЮЧИТЬ\n$activeProfileName"
-            else -> "WARP  •  ВКЛЮЧИТЬ"
+            warpActive -> "WARP\nОТКЛЮЧИТЬ"
+            activeProfileProvider.equals("WARP", true) && activeProfileName != "Нет профиля" -> "WARP\nВКЛЮЧИТЬ"
+            else -> "WARP\nВКЛЮЧИТЬ"
         }
         connectButton.text = when {
-            openVpnActive && openVpnState == MatrixVpnService.STATE_DISCONNECTING -> "VPN  •  ОТКЛЮЧЕНИЕ…"
-            openVpnActive -> "VPN  •  ОТКЛЮЧИТЬ"
-            wireGuardActive && !activeProfileProvider.equals("WARP", true) -> "VPN  •  ОТКЛЮЧИТЬ"
-            else -> "VPN  •  ПОИСК / ВКЛЮЧИТЬ"
+            openVpnActive && openVpnState == MatrixVpnService.STATE_DISCONNECTING -> "VPN\nОТКЛЮЧЕНИЕ…"
+            openVpnActive -> "VPN\nОТКЛЮЧИТЬ"
+            wireGuardActive && !activeProfileProvider.equals("WARP", true) -> "VPN\nОТКЛЮЧИТЬ"
+            else -> "VPN\nВКЛЮЧИТЬ"
         }
     }
 
