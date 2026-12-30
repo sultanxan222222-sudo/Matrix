@@ -331,7 +331,9 @@ class MainActivity : Activity() {
             setOnClickListener { chooseVpnProfile() }
         }
         val findWireGuardButton = Button(this).apply {
-            text = "AMNEZIA WARP • СОЗДАТЬ И ВКЛЮЧИТЬ"
+            text = "WARP\nПОИСК"
+            contentDescription = "Найти и создать бесплатный WARP-профиль"
+            isAllCaps = false
             setOnClickListener { fetchFreeWarpProfile(autoConnect = true) }
         }
         val profilesButton = Button(this).apply {
@@ -393,7 +395,8 @@ class MainActivity : Activity() {
             setOnClickListener { scanHttpConnectProxies() }
         }
         val enableProxyButton = Button(this).apply {
-            text = "ПРОКСИ\nПОДКЛЮЧИТЬ"
+            text = "ПРОКСИ\nВКЛ"
+            contentDescription = "Подключить выбранный HTTP CONNECT прокси"
             isAllCaps = false
             setOnClickListener { enableSelectedHttpConnectProxy() }
         }
