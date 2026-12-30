@@ -114,6 +114,9 @@ class MainActivity : Activity() {
     private var activeProfileName: String = "Нет профиля"
     private var activeProfileProvider: String = "Импорт"
     private var openVpnProfileText: String? = null
+    private lateinit var proxyScanActionButton: Button
+    private var selectedHttpProxyHost: String? = null
+    private var selectedHttpProxyPort: Int? = null
     private var pendingOpenVpnStart = false
     private var pendingRecoveryReason: String? = null
     private var pendingRecoveryExcludedId: String? = null
@@ -380,13 +383,21 @@ class MainActivity : Activity() {
             setOnClickListener { emergencyStopAiAndVpn() }
         }
         val findVpnButton = Button(this).apply {
-            text = "VPN ДОБРОВОЛЬЦЕВ • НАЙТИ И ВКЛЮЧИТЬ"
+            text = "VPN\nНАЙТИ"
+            isAllCaps = false
             setOnClickListener { findAndConnectVolunteerVpn() }
         }
-        val httpProxyButton = Button(this).apply {
-            text = "HTTP CONNECT • TCP-прокси"
-            setOnClickListener { configureHttpConnectProxy() }
+        val scanProxyButton = Button(this).apply {
+            text = "ПРОКСИ\nПОИСК"
+            isAllCaps = false
+            setOnClickListener { scanHttpConnectProxies() }
         }
+        val enableProxyButton = Button(this).apply {
+            text = "ПРОКСИ\nПОДКЛЮЧИТЬ"
+            isAllCaps = false
+            setOnClickListener { enableSelectedHttpConnectProxy() }
+        }
+        proxyScanActionButton = scanProxyButton
         val pasteButton = Button(this).apply {
             text = "1. Импорт из буфера телефона"
             setOnClickListener { importFromClipboard() }
@@ -405,14 +416,40 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(8, 12, 8, 12)
         }
+        val primaryOrbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(4, 8, 4, 8)
+            val orbSize = (108 * resources.displayMetrics.density).toInt()
+            addView(connectButton, LinearLayout.LayoutParams(orbSize, orbSize).apply {
+                marginEnd = (8 * resources.displayMetrics.density).toInt()
+            })
+            addView(warpModeButton, LinearLayout.LayoutParams(orbSize, orbSize).apply {
+                marginStart = (8 * resources.displayMetrics.density).toInt()
+            })
+        }
+        val utilityOrbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 10, 0, 4)
+            val smallOrbSize = (70 * resources.displayMetrics.density).toInt()
+            val smallMargin = (2 * resources.displayMetrics.density).toInt()
+            listOf(findWireGuardButton, findVpnButton, scanProxyButton, enableProxyButton).forEach { button ->
+                addView(button, LinearLayout.LayoutParams(smallOrbSize, smallOrbSize).apply {
+                    marginStart = smallMargin
+                    marginEnd = smallMargin
+                })
+            }
+        }
         val modePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             setPadding(18, 12, 18, 18)
             background = glassSurface(Color.argb(62, 160, 255, 220), Color.argb(145, 235, 202, 128), 30f)
             elevation = 12f * resources.displayMetrics.density
             addView(modeHeading)
-            addView(warpModeButton, menuButtonParams())
-            addView(connectButton, menuButtonParams())
+            addView(primaryOrbRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(utilityOrbRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(aiHeading)
             addView(garlicStatus, menuButtonParams())
             addView(garlicActivityIndicator, menuButtonParams())
@@ -434,10 +471,7 @@ class MainActivity : Activity() {
             background = glassSurface(Color.argb(30, 130, 205, 175), Color.argb(78, 135, 175, 145), 26f)
             addView(pasteButton, menuButtonParams())
             addView(importButton, menuButtonParams())
-            addView(findVpnButton, menuButtonParams())
-            addView(findWireGuardButton, menuButtonParams())
             addView(profilesButton, menuButtonParams())
-            addView(httpProxyButton, menuButtonParams())
             addView(recoveryButton, menuButtonParams())
             // Restore the existing model-management and emergency-stop controls.
             addView(installGarlicButton, menuButtonParams())
@@ -466,7 +500,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, profilesButton, httpProxyButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
+        listOf(importButton, pasteButton, profilesButton, recoveryButton, installGarlicButton, aiPowerButton, aiChatButton).forEachIndexed { index, button ->
             button.background = MatrixCodeGlassDrawable(
                 if (index % 2 == 0) Color.argb(58, 125, 210, 180) else Color.argb(48, 160, 190, 220),
                 Color.argb(92, 170, 205, 175), 20f * resources.displayMetrics.density
@@ -490,8 +524,12 @@ class MainActivity : Activity() {
         emergencyStopButton.minHeight = (42 * resources.displayMetrics.density).toInt()
         emergencyStopButton.elevation = 5f * resources.displayMetrics.density
         emergencyStopButton.stateListAnimator = null
-        styleGlassModeButton(warpModeButton, false)
-        styleGlassModeButton(connectButton, false)
+        styleOrbButton(warpModeButton, 108, Color.rgb(255, 196, 90), false)
+        styleOrbButton(connectButton, 108, Color.rgb(80, 220, 155), false)
+        styleOrbButton(findWireGuardButton, 70, Color.rgb(80, 220, 155), false)
+        styleOrbButton(findVpnButton, 70, Color.rgb(255, 196, 90), false)
+        styleOrbButton(scanProxyButton, 70, Color.rgb(90, 190, 245), false)
+        styleOrbButton(enableProxyButton, 70, Color.rgb(80, 220, 155), false)
         refreshAiPowerButton()
         help.setTextColor(Color.rgb(165, 198, 184))
         help.textSize = 12f
@@ -622,6 +660,32 @@ class MainActivity : Activity() {
         button.setShadowLayer(if (active) 22f else 9f, 0f, 0f, if (active) Color.rgb(255, 204, 105) else Color.rgb(108, 210, 175))
     }
 
+    private fun styleOrbButton(button: Button, diameterDp: Int, accent: Int, active: Boolean) {
+        val density = resources.displayMetrics.density
+        val fill = if (active) Color.argb(220, Color.red(accent), Color.green(accent), Color.blue(accent))
+            else Color.argb(160, 18, 68, 61)
+        val border = if (active) Color.rgb(255, 232, 165) else Color.argb(225, 210, 232, 220)
+        button.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.argb(225, 220, 255, 242), fill, Color.argb(215, 8, 28, 38))
+        ).apply {
+            shape = GradientDrawable.OVAL
+            setStroke((if (active) 2.8f else 1.5f).times(density).toInt().coerceAtLeast(1), border)
+        }
+        button.backgroundTintList = null
+        button.setTextColor(Color.WHITE)
+        button.textSize = if (diameterDp >= 100) 12f else 9f
+        button.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        button.minWidth = 0
+        button.minHeight = (diameterDp * density).toInt()
+        button.setPadding(4, 5, 4, 5)
+        button.gravity = Gravity.CENTER
+        button.elevation = if (active) 20f * density else 12f * density
+        button.stateListAnimator = null
+        button.setShadowLayer(if (active) 18f else 8f, 0f, 0f, accent)
+        button.isAllCaps = false
+    }
+
     private fun refreshModeButtons() {
         if (!::warpModeButton.isInitialized || !::connectButton.isInitialized) return
         val openVpnActive = isOpenVpnActive()
@@ -629,8 +693,8 @@ class MainActivity : Activity() {
         // A single active engine owns the Android VPN slot. Never paint both modes as active.
         val warpActive = !openVpnActive && wireGuardActive && activeProfileProvider.equals("WARP", true)
         val vpnActive = openVpnActive || (wireGuardActive && !activeProfileProvider.equals("WARP", true))
-        styleGlassModeButton(warpModeButton, warpActive)
-        styleGlassModeButton(connectButton, vpnActive)
+        styleOrbButton(warpModeButton, 108, Color.rgb(255, 196, 90), warpActive)
+        styleOrbButton(connectButton, 108, Color.rgb(80, 220, 155), vpnActive)
         listOf(warpModeButton, connectButton).forEach { button ->
             button.animate().cancel()
             val selected = (button === warpModeButton && warpActive) || (button === connectButton && vpnActive)
@@ -3091,6 +3155,78 @@ class MainActivity : Activity() {
             Thread.sleep(250L)
         }
         return false
+    }
+
+    private fun scanHttpConnectProxies() {
+        if (!::proxyScanActionButton.isInitialized) return
+        proxyScanActionButton.isEnabled = false
+        proxyScanActionButton.text = "ПОИСК…"
+        selectedHttpProxyHost = null
+        selectedHttpProxyPort = null
+        status.text = "MATRIX загружает бесплатные HTTP-прокси и проверяет CONNECT + TLS…"
+        Thread {
+            val found = runCatching { PublicHttpConnectProxyScout.discoverAndCheck(12) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                proxyScanActionButton.isEnabled = true
+                proxyScanActionButton.text = "ПРОКСИ\nПОИСК"
+                val fastest = found.firstOrNull()
+                if (fastest == null) {
+                    status.text = "Рабочие HTTP CONNECT прокси не найдены. Попробуйте позже."
+                    showError("Прокси не найдены", "MATRIX скачал открытые списки и проверил CONNECT + TLS. Сейчас доступных адресов нет.")
+                    return@runOnUiThread
+                }
+                selectedHttpProxyHost = fastest.host
+                selectedHttpProxyPort = fastest.port
+                status.text = "Найден и проверен прокси: " + fastest.displayAddress + " • " + fastest.latencyMs +
+                    " мс. Нажмите «ПРОКСИ ПОДКЛЮЧИТЬ»."
+            }
+        }.start()
+    }
+
+    private fun enableSelectedHttpConnectProxy() {
+        val host = selectedHttpProxyHost
+        val port = selectedHttpProxyPort
+        if (host.isNullOrBlank() || port == null) {
+            showError("Сначала выполните поиск", "Нажмите круг «ПРОКСИ ПОИСК». MATRIX сам загрузит и проверит бесплатные адреса.")
+            return
+        }
+        if (isVpnSessionConnected()) {
+            showError("Сначала отключите VPN", "Отключите текущее соединение MATRIX, затем включите выбранный HTTP CONNECT прокси.")
+            return
+        }
+        var profile = openVpnProfileText
+        if (profile.isNullOrBlank() && activeProfileId != null) {
+            val stored = SecureProfileVault.load(this, activeProfileId!!)
+            if (stored != null && VpnProfileInspector.inspect(stored).format == ImportedVpnProfile.Format.OPENVPN) {
+                profile = stored
+            }
+        }
+        if (profile.isNullOrBlank()) {
+            showError("Нужен OpenVPN TCP-профиль", "HTTP CONNECT — это транспорт для OpenVPN TCP, а не самостоятельный VPN. Сначала найдите или импортируйте OpenVPN TCP-профиль.")
+            return
+        }
+        try {
+            val updated = OpenVpnHttpProxy.apply(profile, host, port)
+            val saved = SecureProfileVault.save(
+                this,
+                (activeProfileName + " • HTTP CONNECT").take(72),
+                activeProfileProvider,
+                updated
+            )
+            openVpnProfileText = updated
+            wireGuardConfig = null
+            activeProfileId = saved.id
+            activeProfileName = saved.name
+            activeProfileProvider = saved.provider
+            pendingOpenVpnStart = true
+            SecureProfileVault.setActive(this, saved.id)
+            status.text = "Прокси " + host + ":" + port + " добавлен в зашифрованный профиль. Запрашиваю подключение…"
+            refreshModeButtons()
+            requestSelectedProfileVpnPermission()
+        } catch (error: Exception) {
+            showError("Не удалось включить прокси", error.message ?: "Проверьте OpenVPN TCP-профиль.")
+        }
     }
 
     private fun configureHttpConnectProxy() {
