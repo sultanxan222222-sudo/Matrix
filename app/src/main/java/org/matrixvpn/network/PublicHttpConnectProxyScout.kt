@@ -33,7 +33,7 @@ object PublicHttpConnectProxyScout {
     // Public community lists; no paid API, account, or subscription is required.
     private val sources = listOf(
         "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
-        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt"
+        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt"
     )
 
     fun discoverAndCheck(maxResults: Int = 12): List<WorkingHttpProxy> {
@@ -44,12 +44,24 @@ object PublicHttpConnectProxyScout {
             runCatching { downloadCandidates(source) }.getOrDefault(emptyList())
                 .forEach { candidates.add(it) }
         }
-        return candidates.asSequence()
-            .take(MAX_CANDIDATES)
-            .mapNotNull { (host, port) -> probe(host, port) }
-            .sortedBy { it.latencyMs }
-            .take(maxResults)
-            .toList()
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(24)
+        return try {
+            val futures = candidates.asSequence().take(MAX_CANDIDATES).map { (host, port) ->
+                executor.submit<WorkingHttpProxy?> { probe(host, port) }
+            }.toList()
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(18)
+            futures.mapNotNull { future ->
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) {
+                    future.cancel(true)
+                    null
+                } else {
+                    runCatching { future.get(remaining, java.util.concurrent.TimeUnit.NANOSECONDS) }.getOrNull()
+                }
+            }.sortedBy { it.latencyMs }.take(maxResults)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     /** Parses host:port rows and ignores malformed, credential-bearing and private endpoints. */
@@ -114,7 +126,7 @@ object PublicHttpConnectProxyScout {
             raw.connect(InetSocketAddress(host, port), 3_000)
             raw.soTimeout = 4_000
             raw.getOutputStream().write(
-                "CONNECT $TEST_HOST:$TEST_PORT HTTP/1.1\\r\\nHost: $TEST_HOST:$TEST_PORT\\r\\nProxy-Connection: Keep-Alive\\r\\n\\r\\n"
+                "CONNECT $TEST_HOST:$TEST_PORT HTTP/1.1\r\nHost: $TEST_HOST:$TEST_PORT\r\nProxy-Connection: Keep-Alive\r\n\r\n"
                     .toByteArray(Charsets.US_ASCII)
             )
             raw.getOutputStream().flush()
