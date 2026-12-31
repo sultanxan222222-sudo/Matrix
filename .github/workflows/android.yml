@@ -172,15 +172,43 @@ jobs:
       - name: Build and run unit tests
         run: gradle testDebugUnitTest assembleDebug
 
-      - name: Verify embedded OpenVPN native library is packaged
+      - name: Verify native engines and bundled AI assets in APK
         run: |
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmatrix_openvpn.so'
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmatrix_garlic.so'
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libOpenCL.so'
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'assets/garlic/qwen35.spv'
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'assets/garlic/model.idx'
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'assets/garlic/tokenizer.bin'
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'assets/garlic/qwen3.5-0.8b-q4i.bin'
+          set -euo pipefail
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          apk = Path("app/build/outputs/apk/debug/app-debug.apk")
+          if not apk.is_file() or apk.stat().st_size == 0:
+              raise SystemExit("Debug APK was not created.")
+          with ZipFile(apk) as archive:
+              entries = set(archive.namelist())
+          required = {
+              "lib/arm64-v8a/libmatrix_openvpn.so",
+              "lib/arm64-v8a/libmatrix_garlic.so",
+              "lib/arm64-v8a/libOpenCL.so",
+              "lib/arm64-v8a/libhev-socks5-tunnel.so",
+              "assets/garlic/matrix_probe.spv",
+              "assets/garlic/qwen35.spv",
+              "assets/garlic/model.idx",
+              "assets/garlic/tokenizer.bin",
+              "assets/garlic/qwen3.5-0.8b-q4i.bin",
+          }
+          missing = sorted(required - entries)
+          print("APK size:", apk.stat().st_size, "bytes")
+          print("Verified entries:")
+          for name in sorted(required & entries):
+              print("  OK", name)
+          if missing:
+              print("Missing APK entries:")
+              for name in missing:
+                  print("  MISSING", name)
+              print("Native libraries actually packaged:")
+              for name in sorted(x for x in entries if x.startswith("lib/arm64-v8a/")):
+                  print(" ", name)
+              raise SystemExit(1)
+          print("All required native engines and AI assets are packaged.")
+          PY
 
       - name: Package MATRIX source with pinned OpenVPN 3 sources
         run: |
