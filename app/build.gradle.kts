@@ -11,6 +11,20 @@ android {
         noCompress += listOf("bin")
     }
     ndkVersion = "27.2.12479018"
+    // Declare the native library directory explicitly: the CI builds OpenVPN 3,
+    // OpenCL and HEV outside Gradle and stages their ARM64 .so files here.
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs("src/main/jniLibs")
+        }
+    }
+    packaging {
+        jniLibs {
+            // HEV is also transitively present in the tunnel dependency. Keep the
+            // locally built, pinned 2.17.0 engine as the authoritative copy.
+            pickFirsts += setOf("**/libhev-socks5-tunnel.so")
+        }
+    }
     defaultConfig {
         applicationId = "org.matrixvpn"
         minSdk = 26
