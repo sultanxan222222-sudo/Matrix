@@ -16,7 +16,6 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.setSrcDirs(listOf(file("$projectDir/src/main/jniLibs")))
-            jniLibs.include("**/*.so")
         }
     }
     packaging {
