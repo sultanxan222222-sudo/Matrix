@@ -14,6 +14,46 @@ data class ImportedVpnProfile(
 }
 
 object VpnProfileInspector {
+    /**
+     * Conservative compatibility gate for the embedded OpenVPN 3 client.
+     * Rejects TAP/server profiles and configs without an explicit client transport
+     * and remote endpoint. A TCP port probe alone is not enough to establish support.
+     */
+    fun isOpenVpn3Compatible(text: String): Boolean {
+        return try {
+            val inspected = inspect(text)
+            if (inspected.format != ImportedVpnProfile.Format.OPENVPN) {
+                false
+            } else {
+                val lines = text.lineSequence().map { it.substringBefore('#').trim() }
+                    .filter { it.isNotEmpty() }.toList()
+                val client = lines.any { it.equals("client", true) || it.equals("tls-client", true) }
+                val tun = lines.any {
+                    it.startsWith("dev ", true) && it.substringAfter(' ').trim().startsWith("tun", true)
+                }
+                val transport = lines.any { line ->
+                    if (!line.startsWith("proto ", true)) false
+                    else {
+                        val proto = line.substringAfter(' ').trim().lowercase()
+                        proto.startsWith("udp") || (proto.startsWith("tcp") && !proto.contains("server"))
+                    }
+                }
+                val remote = lines.any { line ->
+                    line.startsWith("remote ", true) && line.split(Regex("\\s+")).let { parts ->
+                        parts.size >= 3 && parts[1].isNotBlank() &&
+                            (parts[2].toIntOrNull()?.let { port -> port in 1..65535 } == true)
+                    }
+                }
+                val tap = lines.any {
+                    it.startsWith("dev ", true) && it.substringAfter(' ').trim().startsWith("tap", true)
+                }
+                client && tun && transport && remote && !tap
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun inspect(text: String): ImportedVpnProfile {
         val trimmed = text.trim()
         require(trimmed.isNotEmpty()) { "Выбранный профиль пуст." }

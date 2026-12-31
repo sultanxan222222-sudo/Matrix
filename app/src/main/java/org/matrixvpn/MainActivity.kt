@@ -294,7 +294,7 @@ class MainActivity : Activity() {
             fistIconAnimation = drawable as? Animatable
         }
         val menuSubtitle = TextView(this).apply {
-            text = "PRIVATE NETWORK  /  0.8.8"
+            text = "PRIVATE NETWORK  /  0.8.9"
             textSize = 11f
             letterSpacing = 0.18f
             setTextColor(Color.rgb(166, 210, 190))
@@ -304,7 +304,7 @@ class MainActivity : Activity() {
         val connectionHeading = sectionHeading("СОСТОЯНИЕ СОЕДИНЕНИЯ")
         val helpHeading = sectionHeading("СПРАВКА")
         status = TextView(this).apply {
-            text = "MATRIX GLASS  •  0.8.8\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
+            text = "MATRIX GLASS  •  0.8.9\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
             textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -540,6 +540,7 @@ class MainActivity : Activity() {
         val screenRoot = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(2, 9, 8))
             addView(MatrixGlobeView(this@MainActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(NewYearOverlayView(this@MainActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(mainScreen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(
                 TrafficMeterView(this@MainActivity),
@@ -2098,7 +2099,14 @@ class MainActivity : Activity() {
                 val sessions = fields[sessionsIndex].toIntOrNull() ?: 0
                 val config = fields[configIndex].trim()
                 if (host.isBlank() || !isValidIpv4(ip) || config.isBlank()) null
-                else VpnGateServer(host, ip, country, ping, speed, sessions, score, config)
+                else {
+                    val compatible = runCatching {
+                        val decoded = android.util.Base64.decode(config, android.util.Base64.DEFAULT)
+                        decoded.isNotEmpty() && decoded.size <= 1024 * 1024 &&
+                            VpnProfileInspector.isOpenVpn3Compatible(String(decoded, Charsets.UTF_8))
+                    }.getOrDefault(false)
+                    if (compatible) VpnGateServer(host, ip, country, ping, speed, sessions, score, config) else null
+                }
             }.distinctBy { it.ip }
                 .sortedWith(compareByDescending<VpnGateServer> { it.score }
                     .thenBy { if (it.ping < 0) Long.MAX_VALUE else it.ping })
@@ -2255,7 +2263,7 @@ class MainActivity : Activity() {
                 if (configSize > 0 && config.size != configSize) continue
                 if (configHash.isNotBlank() && sha256(config) != configHash) continue
                 val text = String(config, Charsets.UTF_8)
-                if (!text.contains("remote ", true) || !text.contains("client", true)) continue
+                if (!VpnProfileInspector.isOpenVpn3Compatible(text)) continue
                 servers.add(VpnGateServer(
                     host = host,
                     ip = ip,
