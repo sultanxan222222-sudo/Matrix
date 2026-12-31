@@ -15,7 +15,8 @@ android {
     // OpenCL and HEV outside Gradle and stages their ARM64 .so files here.
     sourceSets {
         getByName("main") {
-            jniLibs.srcDirs("src/main/jniLibs")
+            jniLibs.setSrcDirs(listOf(file("$projectDir/src/main/jniLibs")))
+            jniLibs.include("**/*.so")
         }
     }
     packaging {
