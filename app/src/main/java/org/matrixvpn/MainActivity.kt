@@ -40,6 +40,8 @@ import org.matrixvpn.network.TunnelConnectivityProbe
 import org.matrixvpn.network.DownloadSpeedProbe
 import org.matrixvpn.network.CloudflareWarpRegistrationClient
 import org.matrixvpn.network.PublicHttpConnectProxyScout
+import org.matrixvpn.network.PublicSocks5ProxyScout
+import org.matrixvpn.proxy.ProxyVpnService
 import org.matrixvpn.caravan.OpenVpnRouteScout
 import org.matrixvpn.caravan.RelayProbeStatus
 import org.matrixvpn.caravan.RelayProbeTarget
@@ -102,6 +104,7 @@ class MainActivity : Activity() {
     private lateinit var networkWatcher: NetworkWatcher
     private val pickProfileRequest = 4102
     private val vpnPermissionRequest = 4103
+    private val proxyPermissionRequest = 4111
     private val wireGuardBackend by lazy {
         synchronized(MatrixWireGuardSession) {
             MatrixWireGuardSession.backend
@@ -294,7 +297,7 @@ class MainActivity : Activity() {
             fistIconAnimation = drawable as? Animatable
         }
         val menuSubtitle = TextView(this).apply {
-            text = "PRIVATE NETWORK  /  0.8.9"
+            text = "PRIVATE NETWORK  /  0.9.0"
             textSize = 11f
             letterSpacing = 0.18f
             setTextColor(Color.rgb(166, 210, 190))
@@ -304,7 +307,7 @@ class MainActivity : Activity() {
         val connectionHeading = sectionHeading("СОСТОЯНИЕ СОЕДИНЕНИЯ")
         val helpHeading = sectionHeading("СПРАВКА")
         status = TextView(this).apply {
-            text = "MATRIX GLASS  •  0.8.9\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
+            text = "MATRIX GLASS  •  0.9.0\nVPN-туннель: не подключён\nOpenVPN 3 Core + AmneziaWG готовы к работе"
             textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -392,13 +395,13 @@ class MainActivity : Activity() {
         val scanProxyButton = Button(this).apply {
             text = "ПРОКСИ\nПОИСК"
             isAllCaps = false
-            setOnClickListener { scanHttpConnectProxies() }
+            setOnClickListener { scanSocks5Proxies() }
         }
         val enableProxyButton = Button(this).apply {
             text = "ПРОКСИ\nВКЛ"
-            contentDescription = "Подключить выбранный HTTP CONNECT прокси"
+            contentDescription = "Подключить или отключить независимый SOCKS5 VPN-туннель"
             isAllCaps = false
-            setOnClickListener { enableSelectedHttpConnectProxy() }
+            setOnClickListener { toggleStandaloneSocks5Proxy() }
         }
         proxyScanActionButton = scanProxyButton
         val pasteButton = Button(this).apply {
@@ -3168,75 +3171,61 @@ class MainActivity : Activity() {
         return false
     }
 
-    private fun scanHttpConnectProxies() {
+    private fun scanSocks5Proxies() {
         if (!::proxyScanActionButton.isInitialized) return
         proxyScanActionButton.isEnabled = false
         proxyScanActionButton.text = "ПОИСК…"
         selectedHttpProxyHost = null
         selectedHttpProxyPort = null
-        status.text = "MATRIX загружает бесплатные HTTP-прокси и проверяет CONNECT + TLS…"
+        status.text = "MATRIX ищет SOCKS5-серверы и проверяет реальный SOCKS5 CONNECT…"
         Thread {
-            val found = runCatching { PublicHttpConnectProxyScout.discoverAndCheck(12) }.getOrDefault(emptyList())
+            val found = runCatching { PublicSocks5ProxyScout.discoverAndCheck(16) }.getOrDefault(emptyList())
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 proxyScanActionButton.isEnabled = true
                 proxyScanActionButton.text = "ПРОКСИ\nПОИСК"
                 val fastest = found.firstOrNull()
                 if (fastest == null) {
-                    status.text = "Рабочие HTTP CONNECT прокси не найдены. Попробуйте позже."
-                    showError("Прокси не найдены", "MATRIX скачал открытые списки и проверил CONNECT + TLS. Сейчас доступных адресов нет.")
+                    status.text = "Рабочие SOCKS5-прокси не найдены. Попробуйте позже."
+                    showError(
+                        "SOCKS5 не найден",
+                        "Проверены публичные SOCKS5-списки и выполнен тест SOCKS5 CONNECT до example.com:443. HTTP CONNECT и SOCKS4 не выдаются за SOCKS5."
+                    )
                     return@runOnUiThread
                 }
                 selectedHttpProxyHost = fastest.host
                 selectedHttpProxyPort = fastest.port
-                status.text = "Найден и проверен прокси: " + fastest.displayAddress + " • " + fastest.latencyMs +
-                    " мс. Нажмите «ПРОКСИ ПОДКЛЮЧИТЬ»."
+                status.text = "Проверен SOCKS5: ${fastest.displayAddress} • ${fastest.latencyMs} мс. Нажмите «ПРОКСИ ВКЛ»."
             }
         }.start()
     }
 
-    private fun enableSelectedHttpConnectProxy() {
+    private fun toggleStandaloneSocks5Proxy() {
+        if (ProxyVpnService.currentState(this) == ProxyVpnService.STATE_CONNECTED ||
+            ProxyVpnService.currentState(this) == ProxyVpnService.STATE_CONNECTING) {
+            ProxyVpnService.stop(this)
+            status.text = "Останавливаю независимый SOCKS5-туннель…"
+            return
+        }
         val host = selectedHttpProxyHost
         val port = selectedHttpProxyPort
         if (host.isNullOrBlank() || port == null) {
-            showError("Сначала выполните поиск", "Нажмите круг «ПРОКСИ ПОИСК». MATRIX сам загрузит и проверит бесплатные адреса.")
+            showError("Сначала выполните поиск", "Нажмите «ПРОКСИ ПОИСК». MATRIX найдёт и проверит SOCKS5-сервер.")
             return
         }
         if (isVpnSessionConnected()) {
-            showError("Сначала отключите VPN", "Отключите текущее соединение MATRIX, затем включите выбранный HTTP CONNECT прокси.")
-            return
-        }
-        var profile = openVpnProfileText
-        if (profile.isNullOrBlank() && activeProfileId != null) {
-            val stored = SecureProfileVault.load(this, activeProfileId!!)
-            if (stored != null && VpnProfileInspector.inspect(stored).format == ImportedVpnProfile.Format.OPENVPN) {
-                profile = stored
-            }
-        }
-        if (profile.isNullOrBlank()) {
-            showError("Нужен OpenVPN TCP-профиль", "HTTP CONNECT — это транспорт для OpenVPN TCP, а не самостоятельный VPN. Сначала найдите или импортируйте OpenVPN TCP-профиль.")
-            return
-        }
-        try {
-            val updated = OpenVpnHttpProxy.apply(profile, host, port)
-            val saved = SecureProfileVault.save(
-                this,
-                (activeProfileName + " • HTTP CONNECT").take(72),
-                activeProfileProvider,
-                updated
+            showError(
+                "Сначала отключите VPN",
+                "Android разрешает только один активный VPN-интерфейс. Отключите текущий VPN/WARP, затем включите независимый SOCKS5."
             )
-            openVpnProfileText = updated
-            wireGuardConfig = null
-            activeProfileId = saved.id
-            activeProfileName = saved.name
-            activeProfileProvider = saved.provider
-            pendingOpenVpnStart = true
-            SecureProfileVault.setActive(this, saved.id)
-            status.text = "Прокси " + host + ":" + port + " добавлен в зашифрованный профиль. Запрашиваю подключение…"
-            refreshModeButtons()
-            requestSelectedProfileVpnPermission()
-        } catch (error: Exception) {
-            showError("Не удалось включить прокси", error.message ?: "Проверьте OpenVPN TCP-профиль.")
+            return
+        }
+        val permission = VpnService.prepare(this)
+        if (permission != null) {
+            startActivityForResult(permission, proxyPermissionRequest)
+        } else {
+            ProxyVpnService.start(this, host, port)
+            status.text = "Запускаю отдельный SOCKS5 VPN через ${host}:$port…"
         }
     }
 
@@ -3397,6 +3386,23 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == garlicModelPackRequest) {
             if (resultCode == RESULT_OK) data?.data?.let { installGarlicModelPack(it) }
+            return
+        }
+        if (requestCode == proxyPermissionRequest) {
+            if (resultCode == RESULT_OK) {
+                val host = selectedHttpProxyHost
+                val port = selectedHttpProxyPort
+                if (!host.isNullOrBlank() && port != null) {
+                    if (isVpnSessionConnected()) {
+                        showError("Сначала отключите VPN", "Отключите активный VPN/WARP, затем повторно включите независимый SOCKS5.")
+                    } else {
+                        ProxyVpnService.start(this, host, port)
+                        status.text = "Запускаю отдельный SOCKS5 VPN через ${host}:$port…"
+                    }
+                }
+            } else {
+                status.text = "Android не предоставил разрешение для прокси VPN."
+            }
             return
         }
         if (requestCode == vpnPermissionRequest) {
