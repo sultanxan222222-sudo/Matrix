@@ -87,7 +87,7 @@ class ProxyVpnService : VpnService() {
             val native = HevSocks5Tunnel()
             engine = native
             if (!native.TProxyStartService(configFile.absolutePath, fd)) {
-                runCatching { android.system.Os.close(fd) }
+                runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
                 error("HEV не смог запустить SOCKS5-туннель.")
             }
             Thread.sleep(900)
