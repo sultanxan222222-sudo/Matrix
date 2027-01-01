@@ -86,6 +86,20 @@ class VpnProfileInspectorTest {
         assertEquals(listOf("vpn.example.net"), result.endpointHints)
     }
 
+    @Test fun acceptsOnlyOpenVpn3ClientTunWithSupportedTransport() {
+        val supported = """
+            client
+            dev tun
+            proto tcp-client
+            remote vpn.example.net 443
+        """.trimIndent()
+        val tap = supported.replace("dev tun", "dev tap")
+        val missingTransport = supported.replace("proto tcp-client", "proto sctp")
+        assertTrue(VpnProfileInspector.isOpenVpn3Compatible(supported))
+        assertEquals(false, VpnProfileInspector.isOpenVpn3Compatible(tap))
+        assertEquals(false, VpnProfileInspector.isOpenVpn3Compatible(missingTransport))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsEmptyProfile() {
         VpnProfileInspector.inspect("   ")
