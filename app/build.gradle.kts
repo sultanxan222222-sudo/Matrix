@@ -11,7 +11,7 @@ android {
         noCompress += listOf("bin")
     }
     ndkVersion = "27.2.12479018"
-    // Declare the native library directory explicitly: the CI builds OpenVPN 3,
+    // Declare the native library directory explicitly: CI builds OpenVPN 3,
     // OpenCL and HEV outside Gradle and stages their ARM64 .so files here.
     sourceSets {
         getByName("main") {
@@ -23,6 +23,13 @@ android {
             // HEV is also transitively present in the tunnel dependency. Keep the
             // locally built, pinned 2.17.0 engine as the authoritative copy.
             pickFirsts += setOf("**/libhev-socks5-tunnel.so")
+            // Preserve the two locally built native engines intact. AGP's
+            // debug-symbol stripping can otherwise drop these externally staged
+            // libraries from the packaged APK on some NDK/AGP combinations.
+            keepDebugSymbols += setOf(
+                "**/libmatrix_openvpn.so",
+                "**/libOpenCL.so"
+            )
         }
     }
     defaultConfig {
