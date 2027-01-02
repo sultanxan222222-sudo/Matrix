@@ -26,12 +26,19 @@ import org.matrixvpn.network.NetworkWatcher
 import org.matrixvpn.network.TunnelConnectivityProbe
 import org.matrixvpn.profile.ImportedVpnProfile
 import org.matrixvpn.profile.VpnProfileInspector
+import org.matrixvpn.proxy.FreeProxyRepository
+import org.matrixvpn.proxy.ProxyVerifier
+import org.matrixvpn.proxy.VerifiedProxy
+import org.matrixvpn.warp.WarpSelectionHistory
 import java.io.ByteArrayInputStream
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var networkStatus: TextView
     private lateinit var connectButton: Button
+    private lateinit var warpButton: Button
+    private lateinit var proxyButton: Button
+    private lateinit var warpHistory: WarpSelectionHistory
     private lateinit var networkWatcher: NetworkWatcher
     private val pickProfileRequest = 4102
     private val vpnPermissionRequest = 4103
@@ -144,7 +151,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(4, 12, 7))
             addView(menuContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, connectButton).forEach { button ->
+        listOf(importButton, findWireGuardButton, findVpnButton, pasteButton, connectButton, proxyButton).forEach { button ->
             button.backgroundTintList = ColorStateList.valueOf(Color.rgb(0, 110, 40))
             button.setTextColor(Color.WHITE)
             button.textSize = 14f
@@ -249,6 +256,63 @@ class MainActivity : Activity() {
         }.start()
     }
 
+
+    /**
+     * Public HTTP(S)/SOCKS proxy discovery. Each candidate must pass a real HTTPS exit-IP
+     * request before it is offered. This verifies app-level proxy capability only.
+     */
+    private fun searchFreeProxies() {
+        proxyButton.isEnabled = false
+        status.text = "Загрузка бесплатных прокси из Monosans…"
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Проверка бесплатных прокси")
+            .setMessage("Загружаю публичные HTTP/HTTPS/SOCKS-адреса и проверяю HTTPS-запрос через каждый адрес.")
+            .setNegativeButton("Закрыть", null)
+            .create()
+        dialog.show()
+        Thread {
+            try {
+                val candidates = FreeProxyRepository().loadCandidates().take(80)
+                if (candidates.isEmpty()) throw IllegalStateException("Источники не вернули кандидатов. Попробуйте позже.")
+                val verifier = ProxyVerifier()
+                val directIp = verifier.directIp()
+                val verified = mutableListOf<VerifiedProxy>()
+                for (candidate in candidates) {
+                    if (verified.size >= 12) break
+                    verifier.verify(candidate, directIp)?.let { verified.add(it) }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    dialog.dismiss()
+                    proxyButton.isEnabled = true
+                    if (verified.isEmpty()) {
+                        status.text = "Рабочие прокси не найдены"
+                        showError("Прокси не прошли проверку", "Проверено кандидатов: ${candidates.size}. Ни один не прошёл реальный HTTPS-запрос через прокси.")
+                    } else {
+                        status.text = "Проверено рабочих прокси: ${verified.size}\nИсточник: Monosans"
+                        val rows = verified.map { "${it.candidate.displayAddress()}\nIP выхода: ${it.exitIp} • ${it.latencyMs} мс" }.toTypedArray()
+                        AlertDialog.Builder(this)
+                            .setTitle("Рабочие прокси (${verified.size})")
+                            .setItems(rows) { _, which ->
+                                val selected = verified[which]
+                                status.text = "Прокси проверен: ${selected.candidate.displayAddress()}\nIP выхода: ${selected.exitIp}\nЗадержка: ${selected.latencyMs} мс"
+                                showError("Прокси проверен", "Адрес прошёл HTTPS-проверку. Важно: этот режим пока не перенаправляет весь трафик телефона и не является системным VPN. Не используйте публичные прокси для паролей и банковских операций.")
+                            }
+                            .setNegativeButton("Закрыть", null)
+                            .show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    dialog.dismiss()
+                    proxyButton.isEnabled = true
+                    status.text = "Поиск прокси не выполнен"
+                    showError("Ошибка поиска прокси", e.message ?: "Не удалось получить публичные прокси.")
+                }
+            }
+        }.start()
+    }
 
     /**
      * Loads the public VPN Gate relay directory. These are real volunteer-run VPN servers,
