@@ -12,6 +12,9 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.GradientDrawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.net.VpnService
 import android.net.Uri
 import android.os.Bundle
@@ -56,6 +59,7 @@ import org.matrixvpn.recovery.TunnelQuality
 import org.matrixvpn.recovery.TunnelQualityTracker
 import org.matrixvpn.ai.GarlicProfileSelector
 import org.matrixvpn.ai.GarlicModelPackInstaller
+import org.matrixvpn.warp.WarpSelectionHistory
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.lang.ref.WeakReference
@@ -102,6 +106,7 @@ class MainActivity : Activity() {
     private lateinit var connectButton: Button
     private lateinit var warpModeButton: Button
     private lateinit var networkWatcher: NetworkWatcher
+    private lateinit var warpSelectionHistory: WarpSelectionHistory
     private val pickProfileRequest = 4102
     private val vpnPermissionRequest = 4103
     private val proxyPermissionRequest = 4111
@@ -287,6 +292,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        warpSelectionHistory = WarpSelectionHistory(this)
         MatrixWireGuardSession.attach(this)
         val iconSize = (108f * resources.displayMetrics.density).toInt()
         val title = ImageView(this).apply {
@@ -786,13 +792,21 @@ class MainActivity : Activity() {
     }
 
         private fun showSavedModeProfiles(profiles: List<org.matrixvpn.profile.SavedVpnProfile>, mode: String) {
+        val labels = profiles.map { profile ->
+            val raw = if (mode == "WARP") SecureProfileVault.load(this, profile.id) else null
+            val selectedBefore = raw?.let { warpSelectionHistory.wasSelected(it) } == true
+            SpannableString(if (selectedBefore) "● ${profile.name}  •  уже выбирался" else profile.name).apply {
+                if (selectedBefore) setSpan(ForegroundColorSpan(Color.RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(if (mode == "WARP") "ВЫБОР WARP-ПРОФИЛЯ" else "ВЫБОР VPN-ПРОФИЛЯ")
-            .setItems(profiles.map { it.name }.toTypedArray()) { _, which ->
+            .setItems(labels) { _, which ->
                 try {
                     val chosen = profiles[which]
                     val raw = SecureProfileVault.load(this, chosen.id)
                         ?: throw IllegalStateException("Не удалось прочитать сохранённый профиль.")
+                    if (mode == "WARP" || chosen.provider.equals("WARP", true)) warpSelectionHistory.markSelected(raw)
                     val inspected = VpnProfileInspector.inspect(raw)
                     when (inspected.format) {
                         ImportedVpnProfile.Format.OPENVPN -> {
@@ -1849,7 +1863,10 @@ class MainActivity : Activity() {
             val text = SecureProfileVault.load(this, profile.id)
             val endpoint = if (text == null) "адрес не определён"
                 else VpnProfileInspector.inspect(text).endpointHints.firstOrNull() ?: "адрес не определён"
-            "${profile.name}\n$endpoint\nДоступность и скорость проверяются после подключения"
+            val wasSelected = text?.let { warpSelectionHistory.wasSelected(it) } == true
+            if (wasSelected) SpannableString("● ${profile.name}\n$endpoint\nДоступность и скорость проверяются после подключения").apply {
+                setSpan(ForegroundColorSpan(Color.RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else SpannableString("${profile.name}\n$endpoint\nДоступность и скорость проверяются после подключения")
         }.toTypedArray()
         if (autoConnect) {
             status.text = "WARP создан и сохранён. Подготавливаю подключение…"
@@ -1868,6 +1885,7 @@ class MainActivity : Activity() {
         try {
             val text = SecureProfileVault.load(this, chosen.id)
                 ?: throw IllegalStateException("Не удалось расшифровать профиль.")
+            warpSelectionHistory.markSelected(text)
             wireGuardConfig = Config.parse(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
             openVpnProfileText = null
             pendingOpenVpnStart = false
