@@ -105,9 +105,15 @@ class MainActivity : Activity() {
             text = "2. Импорт файла с телефона"
             setOnClickListener { chooseVpnProfile() }
         }
-        val findWireGuardButton = Button(this).apply {
+        warpHistory = WarpSelectionHistory(this)
+        warpButton = Button(this).apply {
             text = "WARP — отдельный режим"
             setOnClickListener { fetchFreeWarpProfile() }
+        }
+        val findWireGuardButton = warpButton
+        proxyButton = Button(this).apply {
+            text = "Найти и проверить бесплатные прокси"
+            setOnClickListener { searchFreeProxies() }
         }
         val findVpnButton = Button(this).apply {
             text = "3. Найти бесплатные VPN-серверы"
@@ -142,6 +148,7 @@ class MainActivity : Activity() {
             addView(importButton, menuButtonParams())
             addView(findVpnButton, menuButtonParams())
             addView(findWireGuardButton, menuButtonParams())
+            addView(proxyButton, menuButtonParams())
             addView(connectButton, menuButtonParams())
             addView(helpHeading)
             addView(help, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -235,6 +242,8 @@ class MainActivity : Activity() {
                     "Сервис вернул данные в неизвестном формате."
                 }
                 runOnUiThread {
+                    warpHistory.markSelected(profileText)
+                    warpButton.backgroundTintList = ColorStateList.valueOf(Color.rgb(190, 25, 35))
                     processProfileText(profileText)
                     if (wireGuardConfig != null) {
                         status.text = "Бесплатный профиль WARP готов\nVPN-туннель: отключён\nНажмите «Подключить VPN»."
